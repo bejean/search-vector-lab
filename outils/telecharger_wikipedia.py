@@ -4,9 +4,12 @@ Chaque thème part de quelques catégories, parcourues avec leurs sous-catégori
 articles. Résultat : donnees/wikipedia-fr.jsonl, une ligne par article (id, titre, theme, texte, url).
 Textes sous licence CC BY-SA 4.0 (voir donnees/LICENCE-DONNEES.md).
 
-Usage : docker compose run --rm outils python outils/telecharger_wikipedia.py
+Usage : docker compose run --rm outils python outils/telecharger_wikipedia.py [--max-par-theme N] [--profondeur P] [--sortie F]
+Défaut : 250 articles par thème, sous-catégories sur 2 niveaux, donnees/wikipedia-fr.jsonl (le jeu du parcours 1).
+Le grand jeu du parcours 2 : --max-par-theme 2000 --profondeur 4 --sortie donnees/wikipedia-fr-grand.jsonl
 """
 import json
+import sys
 import time
 
 import requests
@@ -14,10 +17,16 @@ import requests
 API = "https://fr.wikipedia.org/w/api.php"
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "search-vector-lab/0.1 (educational search lab)"
-MAX_PAR_THEME = 250
-PROFONDEUR = 2
 PAUSE = 1.0  # secondes entre deux appels (limite de débit de Wikipédia)
-SORTIE = "donnees/wikipedia-fr.jsonl"
+
+
+def option(nom, defaut):
+    return type(defaut)(sys.argv[sys.argv.index(nom) + 1]) if nom in sys.argv else defaut
+
+
+MAX_PAR_THEME = option("--max-par-theme", 250)
+PROFONDEUR = option("--profondeur", 2)
+SORTIE = option("--sortie", "donnees/wikipedia-fr.jsonl")
 
 THEMES = {
     "gastronomie": ["Fromage français", "Pâtisserie française", "Spécialité culinaire française"],
@@ -33,10 +42,16 @@ def appel(params):
     params = {**params, "action": "query", "format": "json", "formatversion": 2}
     for essai in range(8):
         time.sleep(PAUSE)
-        r = SESSION.get(API, params=params, timeout=30)
+        try:
+            r = SESSION.get(API, params=params, timeout=30)
+        except requests.exceptions.RequestException:  # connexion coupée par le serveur : on réessaie
+            time.sleep(5 * (essai + 1))
+            continue
         if r.status_code == 200 and r.text.startswith("{"):
             return r.json()
         time.sleep(int(r.headers.get("Retry-After", 0)) or 5 * (essai + 1))
+    if "r" not in locals():
+        raise RuntimeError("API de Wikipédia injoignable")
     r.raise_for_status()
     raise RuntimeError(f"Réponse inattendue de l'API : {r.text[:200]}")
 

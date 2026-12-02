@@ -1,17 +1,23 @@
-"""Affiche le vecteur d'une requête (préfixe E5 « query: »), à coller dans une requête kNN.
+"""Affiche le vecteur d'une requête, à coller dans une requête kNN.
 
-Usage : docker compose run --rm outils python outils/vecteur_requete.py "fromage à pâte molle" [--lignes]
+Modèle : e5 (préfixe « query: », défaut) ou m3 (bge-m3) ; voir outils/modeles.py.
+Usage : docker compose run --rm outils python outils/vecteur_requete.py "fromage à pâte molle" [--lignes] [--modele e5|m3]
 Avec --lignes, un nombre par ligne : collé dans la console Dev Tools de Dashboards, le tableau
 se replie alors avec la flèche de la marge (la console de Kibana ne replie pas : y passer par une variable).
 """
 import json
 import sys
 
-import requests
+from modeles import embeddings
 
-args = [a for a in sys.argv[1:] if a != "--lignes"]
+args = sys.argv[1:]
+lignes = "--lignes" in args
+args = [a for a in args if a != "--lignes"]
+nom = "e5"
+if "--modele" in args:
+    i = args.index("--modele")
+    nom = args[i + 1]
+    del args[i:i + 2]
 if len(args) != 1:
     sys.exit(__doc__)
-r = requests.post("http://tei:80/embed", json={"inputs": f"query: {args[0]}", "normalize": True}, timeout=60)
-r.raise_for_status()
-print(json.dumps([round(x, 6) for x in r.json()[0]], indent=2 if "--lignes" in sys.argv else None))
+print(json.dumps([round(x, 6) for x in embeddings(nom, [args[0]])[0]], indent=2 if lignes else None))
