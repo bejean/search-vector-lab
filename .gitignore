@@ -4,3 +4,4 @@ captures/
 __pycache__/
 .idea/
 notes/
+.env

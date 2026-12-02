@@ -11,6 +11,15 @@ DOCKER_COMPOSE = docker compose
 OUTILS = $(DOCKER_COMPOSE) run --rm outils python
 # Machine qui publie les ports (depuis un conteneur : HOTE=host.docker.internal)
 HOTE ?= localhost
+# Ports publiés : valeurs de .env s'il existe (cp env.sample .env, si une autre stack occupe les ports par défaut),
+# ou de la ligne de commande (ex : make up PORT_SOLR=18983), sinon ports par défaut
+-include .env
+export PORT_SOLR ?= 8983
+export PORT_ES ?= 9200
+export PORT_KIBANA ?= 5601
+export PORT_OS ?= 9201
+export PORT_DASHBOARDS ?= 5602
+export PORT_TEI ?= 8088
 VOLUMES_MOTEURS = search-vector-lab_solr-data search-vector-lab_es-data search-vector-lab_os-data
 VOLUME_solr = solr-data
 VOLUME_elasticsearch = es-data
@@ -21,7 +30,7 @@ INTERFACE_opensearch = opensearch-dashboards
 .DEFAULT_GOAL := help
 .PHONY: help up down restart ps logs status \
 	outils wikipedia vectoriser indexer indexer-tous importer-crawl \
-	similarites vecteur comparer reset reset-moteur reset-tout notes
+	similarites vecteur comparer hybride reset reset-moteur reset-tout notes
 
 help: ## Affiche cette aide
 	@awk 'BEGIN {FS = ":.*?## "; printf "\n$(GREEN)Commandes disponibles:$(NC)\n"} \
@@ -46,12 +55,12 @@ logs: ## Suit les journaux de la stack, ou d'un service (ex : make logs SERVICE=
 	$(DOCKER_COMPOSE) logs -f --tail=100 $(SERVICE)
 
 status: ## Vérifie que chaque service répond (codes HTTP)
-	@for s in "Solr|http://$(HOTE):8983/solr/admin/info/system" \
-		"Elasticsearch|http://$(HOTE):9200" \
-		"Kibana|http://$(HOTE):5601/api/status" \
-		"OpenSearch|http://$(HOTE):9201" \
-		"Dashboards|http://$(HOTE):5602/api/status" \
-		"TEI|http://$(HOTE):8088/health"; do \
+	@for s in "Solr|http://$(HOTE):$(PORT_SOLR)/solr/admin/info/system" \
+		"Elasticsearch|http://$(HOTE):$(PORT_ES)" \
+		"Kibana|http://$(HOTE):$(PORT_KIBANA)/api/status" \
+		"OpenSearch|http://$(HOTE):$(PORT_OS)" \
+		"Dashboards|http://$(HOTE):$(PORT_DASHBOARDS)/api/status" \
+		"TEI|http://$(HOTE):$(PORT_TEI)/health"; do \
 		nom=$${s%%|*}; url=$${s#*|}; \
 		code=$$(curl -s -o /dev/null -w '%{http_code}' "$$url"); \
 		if [ "$$code" = 200 ]; then printf "  $(GREEN)%-14s %s$(NC)\n" "$$nom" "$$code"; \
@@ -100,11 +109,18 @@ comparer: ## Même kNN sur les trois moteurs (ex : make comparer Q="fromage" [K=
 	@if [ -z "$(Q)" ]; then echo "$(RED)❌ Usage : make comparer Q=\"texte\" [K=10] [THEME=nom]$(NC)"; exit 1; fi
 	@$(OUTILS) outils/comparer.py "$(Q)" $(or $(K),10) $(THEME)
 
+hybride: ## Même recherche hybride RRF sur les trois moteurs, scores expliqués (ex : make hybride Q="fromage" [K=10] [FENETRE=50])
+	@if [ -z "$(Q)" ]; then echo "$(RED)❌ Usage : make hybride Q=\"texte\" [K=10] [FENETRE=50]$(NC)"; exit 1; fi
+	@$(OUTILS) outils/hybride.py "$(Q)" $(or $(K),10) $(or $(FENETRE),50)
+
 ##@ 📝 Notes
-notes: ## Crée le fichier de notes personnelles du parcours 1, s'il n'existe pas (notes/, ignoré par Git)
+PARCOURS ?= 01
+NOTES_01 = 01-recherche-vectorielle
+NOTES_02 = 02-recherche-hybride
+notes: ## Crée le fichier de notes personnelles d'un parcours, s'il n'existe pas (ex : make notes PARCOURS=02 ; défaut : 01 ; notes/, ignoré par Git)
 	@mkdir -p notes
-	@if [ -e notes/01-recherche-vectorielle.md ]; then echo "notes/01-recherche-vectorielle.md existe déjà"; \
-	else cp parcours/01-notes-modele.md notes/01-recherche-vectorielle.md && echo "$(GREEN)✅ notes/01-recherche-vectorielle.md créé$(NC)"; fi
+	@if [ -e notes/$(NOTES_$(PARCOURS)).md ]; then echo "notes/$(NOTES_$(PARCOURS)).md existe déjà"; \
+	else cp parcours/$(PARCOURS)-notes-modele.md notes/$(NOTES_$(PARCOURS)).md && echo "$(GREEN)✅ notes/$(NOTES_$(PARCOURS)).md créé$(NC)"; fi
 
 ##@ 🧹 Remise à zéro
 reset: ## Arrête la stack et supprime les données des moteurs (garde le modèle de TEI)

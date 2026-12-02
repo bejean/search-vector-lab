@@ -7,6 +7,7 @@ Il accompagne une série d'articles du blog d'[Eolya](https://www.eolya.fr/). Ch
 | Parcours | Article | Tag |
 |---|---|---|
 | [01 : la recherche vectorielle](parcours/01-recherche-vectorielle.md) | Recherche vectorielle avec Solr, Elasticsearch et OpenSearch : les bases | `article-01` |
+| [02 : la recherche hybride et RRF](parcours/02-recherche-hybride.md) | Recherche hybride avec Solr, Elasticsearch et OpenSearch : RRF et ses pièges | `article-02` |
 
 ## Prérequis
 
@@ -33,18 +34,20 @@ make help      # toutes les commandes : stack, indexation, recherche, remise à 
 
 La sécurité des moteurs est désactivée : ce laboratoire est réservé à un usage local.
 
-Si un autre Kibana a déjà servi sur `localhost:5601`, utiliser un profil de navigateur dédié : la console Dev Tools garde son contenu par adresse dans le navigateur. Les ports 9200 et 5601 sont aussi ceux d'une installation Elasticsearch classique : arrêter une autre stack qui les publie avant `make up`.
+Si un autre Kibana a déjà servi sur `localhost:5601`, utiliser un profil de navigateur dédié : la console Dev Tools garde son contenu par adresse dans le navigateur. Les ports 9200 et 5601 sont aussi ceux d'une installation Elasticsearch classique. Si une autre stack les publie, l'arrêter avant `make up`, ou publier le laboratoire sur d'autres ports : `cp env.sample .env` choisit des ports libres à côté de la stack es-labs (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602). Le fichier `.env` (ignoré par Git) est lu par `make` et par `docker compose` ; une variable passée à `make` (ex : `make up PORT_SOLR=28983`) l'emporte. Les commandes des parcours utilisent alors ces ports.
 
 ## Contenu
 
 - `Makefile` : commandes du laboratoire (`make help`).
-- `docker-compose.yml` : les services, aux versions du dernier parcours.
+- `docker-compose.yml` : les services, aux versions du dernier parcours ;
+- `env.sample` : ports publiés hors de ceux d'es-labs, à copier en `.env`.
 - `outils/` : scripts Python, lancés dans un conteneur (`docker compose run --rm outils python outils/<script>.py`).
   - `telecharger_wikipedia.py` : construit le jeu de données ;
   - `vectoriser.py` : calcule les embeddings avec TEI ;
   - `indexer.py` : envoie les documents dans un moteur ;
   - `vecteur_requete.py` : affiche le vecteur d'une requête ;
-  - `comparer.py` : même recherche kNN sur les trois moteurs, côte à côte.
+  - `comparer.py` : même recherche kNN sur les trois moteurs, côte à côte ;
+  - `hybride.py` : même recherche hybride RRF sur les trois moteurs, avec le rang de chaque document dans les deux jambes et le score attendu.
   - `importer_crawl.py` : convertit un corpus crawlé par Elastic Open Crawler au format du laboratoire (voir ci-dessous).
 - `donnees/wikipedia-fr.jsonl` : introductions de 909 articles de Wikipédia en français, sur six thèmes ([licence](donnees/LICENCE-DONNEES.md)).
 - `parcours/` : les parcours pas à pas.

@@ -1,48 +1,50 @@
 # Laboratoire de recherche vectorielle : Solr, Elasticsearch et OpenSearch côte à côte,
 # avec un serveur d'embeddings local (Text Embeddings Inference).
-# Versions de l'article 1 (2026-03-17) ; sécurité désactivée : usage local uniquement.
+# Versions de l'article 2 (2026-11-24 ; celles de l'article 1 : tag article-01) ; sécurité désactivée : usage local uniquement.
+# Ports publiés modifiables par variables (PORT_SOLR, PORT_ES, PORT_KIBANA, PORT_OS, PORT_DASHBOARDS, PORT_TEI),
+# pour faire tourner le laboratoire à côté d'une autre stack qui occupe les ports par défaut.
 name: search-vector-lab
 
 services:
   solr:
-    image: solr:10.0.0
+    image: solr:10.1.0
     environment:
       SOLR_HEAP: 1g
       SOLR_MODULES: language-models
     ports:
-      - "127.0.0.1:8983:8983"
-      - "172.17.0.1:8983:8983"
+      - "127.0.0.1:${PORT_SOLR:-8983}:8983"
+      - "172.17.0.1:${PORT_SOLR:-8983}:8983"
     volumes:
       - solr-data:/var/solr
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.1
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.1
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
     mem_limit: 4g
     ports:
-      - "127.0.0.1:9200:9200"
-      - "172.17.0.1:9200:9200"
+      - "127.0.0.1:${PORT_ES:-9200}:9200"
+      - "172.17.0.1:${PORT_ES:-9200}:9200"
     volumes:
       - es-data:/usr/share/elasticsearch/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.3.1
+    image: docker.elastic.co/kibana/kibana:9.4.1
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
     ports:
-      - "127.0.0.1:5601:5601"
-      - "172.17.0.1:5601:5601"
+      - "127.0.0.1:${PORT_KIBANA:-5601}:5601"
+      - "172.17.0.1:${PORT_KIBANA:-5601}:5601"
     depends_on: [elasticsearch]
 
   opensearch:
-    image: opensearchproject/opensearch:3.5.0
+    image: opensearchproject/opensearch:3.10.0
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
@@ -53,29 +55,29 @@ services:
       LD_PRELOAD: /usr/lib64/libstdc++.so.6
     mem_limit: 4g
     ports:
-      - "127.0.0.1:9201:9200"
-      - "172.17.0.1:9201:9200"
+      - "127.0.0.1:${PORT_OS:-9201}:9200"
+      - "172.17.0.1:${PORT_OS:-9201}:9200"
     volumes:
       - os-data:/usr/share/opensearch/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   opensearch-dashboards:
-    image: opensearchproject/opensearch-dashboards:3.5.0
+    image: opensearchproject/opensearch-dashboards:3.10.0
     environment:
       OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
       DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
     ports:
-      - "127.0.0.1:5602:5601"
-      - "172.17.0.1:5602:5601"
+      - "127.0.0.1:${PORT_DASHBOARDS:-5602}:5601"
+      - "172.17.0.1:${PORT_DASHBOARDS:-5602}:5601"
     depends_on: [opensearch]
 
   tei:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.2
     command: --model-id intfloat/multilingual-e5-small
     ports:
-      - "127.0.0.1:8088:80"
-      - "172.17.0.1:8088:80"
+      - "127.0.0.1:${PORT_TEI:-8088}:80"
+      - "172.17.0.1:${PORT_TEI:-8088}:80"
     volumes:
       - tei-cache:/data
 
