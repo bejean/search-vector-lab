@@ -1,4 +1,4 @@
-"""Convertit un corpus crawlé par Elastic Open Crawler (format de sortie d'es-labs) au format du laboratoire.
+"""Convertit un corpus crawlé par Elastic Open Crawler au format du laboratoire.
 
 Entrée : un dossier de fichiers JSON, chacun contenant une liste de documents (title, body, url, publication_date…).
 Sortie : un fichier JSONL (id, titre, theme, texte, url, date) à passer à vectoriser.py puis indexer.py.

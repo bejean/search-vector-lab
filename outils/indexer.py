@@ -3,15 +3,20 @@
 La collection ou l'index doit exister avec son champ vectoriel « vecteur » (étape 3 du parcours).
 Par défaut : entrée donnees/wikipedia-fr-vecteurs.jsonl, collection ou index « wikipedia ».
 
-Usage : docker compose run --rm outils python outils/indexer.py <solr|elasticsearch|opensearch> [entrée] [index]
+Avec --texte-rerank, chaque document reçoit aussi « rerank_texte » (« titre. texte ») : le texte soumis au
+cross-encoder du parcours 2, à indexer dans les index créés par outils/creer_index.py.
+
+Usage : docker compose run --rm outils python outils/indexer.py <solr|elasticsearch|opensearch> [entrée] [index] [--texte-rerank]
 """
 import json
 import sys
 
 import requests
 
-ENTREE = sys.argv[2] if len(sys.argv) > 2 else "donnees/wikipedia-fr-vecteurs.jsonl"
-INDEX = sys.argv[3] if len(sys.argv) > 3 else "wikipedia"
+TEXTE_RERANK = "--texte-rerank" in sys.argv
+ARGS = [a for a in sys.argv if a != "--texte-rerank"]
+ENTREE = ARGS[2] if len(ARGS) > 2 else "donnees/wikipedia-fr-vecteurs.jsonl"
+INDEX = ARGS[3] if len(ARGS) > 3 else "wikipedia"
 LOT = 200
 URL = {
     "solr": f"http://solr:8983/solr/{INDEX}",
@@ -39,11 +44,14 @@ def envoyer_bulk(moteur, docs):
 
 
 def main():
-    moteur = sys.argv[1] if len(sys.argv) > 1 else ""
+    moteur = ARGS[1] if len(ARGS) > 1 else ""
     if moteur not in URL:
         sys.exit(__doc__)
     with open(ENTREE, encoding="utf-8") as f:
         docs = [json.loads(ligne) for ligne in f]
+    if TEXTE_RERANK:
+        for d in docs:
+            d["rerank_texte"] = f"{d['titre']}. {d['texte']}"
     for i in range(0, len(docs), LOT):
         lot = docs[i:i + LOT]
         envoyer_solr(lot) if moteur == "solr" else envoyer_bulk(moteur, lot)

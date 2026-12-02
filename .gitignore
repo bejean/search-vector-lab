@@ -1,4 +1,5 @@
 donnees/*-vecteurs.jsonl
+donnees/*-vecteurs-*.jsonl
 donnees/crawl-*.jsonl
 captures/
 __pycache__/

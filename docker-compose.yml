@@ -1,7 +1,8 @@
 # Laboratoire de recherche vectorielle : Solr, Elasticsearch et OpenSearch côte à côte,
 # avec un serveur d'embeddings local (Text Embeddings Inference).
 # Versions de l'article 2 (2026-11-24 ; celles de l'article 1 : tag article-01) ; sécurité désactivée : usage local uniquement.
-# Ports publiés modifiables par variables (PORT_SOLR, PORT_ES, PORT_KIBANA, PORT_OS, PORT_DASHBOARDS, PORT_TEI),
+# Ports publiés modifiables par variables (PORT_SOLR, PORT_ES, PORT_KIBANA, PORT_OS, PORT_DASHBOARDS, PORT_TEI,
+# PORT_TEI_M3, PORT_TEI_RERANK),
 # pour faire tourner le laboratoire à côté d'une autre stack qui occupe les ports par défaut.
 name: search-vector-lab
 
@@ -20,7 +21,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.1
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -35,7 +36,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.4.1
+    image: docker.elastic.co/kibana/kibana:9.5.7
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
     ports:
@@ -72,12 +73,37 @@ services:
       - "172.17.0.1:${PORT_DASHBOARDS:-5602}:5601"
     depends_on: [opensearch]
 
+  # Modèles servis par TEI, hors des moteurs : embeddings E5-small (parcours 1) et bge-m3,
+  # cross-encoder bge-reranker-v2-m3 (parcours 2). Le premier démarrage télécharge les modèles.
+# bge-m3 et le cross-encoder tournent ici (profil tei-local, lancé par make up) ou sur un serveur TEI distant,
+# plus rapide sur GPU : TEI_M3_URL et TEI_RERANK_URL (voir env.sample).
   tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.2
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
     command: --model-id intfloat/multilingual-e5-small
     ports:
       - "127.0.0.1:${PORT_TEI:-8088}:80"
       - "172.17.0.1:${PORT_TEI:-8088}:80"
+    volumes:
+      - tei-cache:/data
+
+  tei-m3:
+    profiles: [tei-local]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    command: --model-id BAAI/bge-m3 --pooling cls --auto-truncate
+    ports:
+      - "127.0.0.1:${PORT_TEI_M3:-8089}:80"
+      - "172.17.0.1:${PORT_TEI_M3:-8089}:80"
+    volumes:
+      - tei-cache:/data
+
+  # Une requête /rerank porte toute la fenêtre de rerank (jusqu'à 100 documents ; 32 par défaut dans TEI).
+  tei-rerank:
+    profiles: [tei-local]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    command: --model-id BAAI/bge-reranker-v2-m3 --auto-truncate --max-client-batch-size 100
+    ports:
+      - "127.0.0.1:${PORT_TEI_RERANK:-8087}:80"
+      - "172.17.0.1:${PORT_TEI_RERANK:-8087}:80"
     volumes:
       - tei-cache:/data
 
@@ -87,6 +113,9 @@ services:
     build: outils
     profiles: [outils]
     working_dir: /lab
+    environment:
+      TEI_M3_URL: ${TEI_M3_URL:-http://tei-m3:80}
+      TEI_RERANK_URL: ${TEI_RERANK_URL:-http://tei-rerank:80}
     volumes:
       - ./:/lab
 

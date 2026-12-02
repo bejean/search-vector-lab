@@ -1,444 +1,465 @@
-# Parcours 2 : la recherche hybride et RRF avec Solr, Elasticsearch et OpenSearch
+# Parcours 2 : la meilleure recherche hybride possible avec Solr, Elasticsearch et OpenSearch
 
-Versions : Solr 10.1.0, Elasticsearch et Kibana 9.4.1, OpenSearch et OpenSearch Dashboards 3.10.0, Text Embeddings Inference (TEI) 1.9.2 avec le modèle `intfloat/multilingual-e5-small`.
+Versions : Solr 10.1.0, Elasticsearch et Kibana 9.5.7, OpenSearch et OpenSearch Dashboards 3.10.0, Text Embeddings Inference (TEI) 1.9.4. Modèles : `intfloat/multilingual-e5-small` et `BAAI/bge-m3` pour les embeddings, `BAAI/bge-reranker-v2-m3` pour le rerank.
 
 ## Objectif final
 
 Ce parcours a deux buts :
 
-1. **Comprendre la recherche hybride** en la pratiquant sur les trois moteurs : combiner une recherche lexicale (BM25) et une recherche vectorielle (kNN), et voir ce que la fusion RRF fait des deux listes.
-2. **Produire un article** de blog à partir de ce qu'on a fait, observé et capturé.
+1. **Obtenir, sur chacun des trois moteurs, la meilleure recherche hybride possible**, sans compromis sur la qualité des résultats : chaque réglage est retenu parce qu'une mesure le justifie.
+2. **Produire un article** de blog à partir de ce qu'on a fait, mesuré et capturé.
 
 ### L'article visé
 
-- **Titre** : « Recherche hybride avec Solr, Elasticsearch et OpenSearch : RRF et ses pièges ».
+- **Titre** : « Recherche hybride avec Solr, Elasticsearch et OpenSearch : obtenir les meilleurs résultats ».
 - **Publication** : blog d'[Eolya](https://www.eolya.fr/), daté du 24 novembre 2026, aux versions ci-dessus. C'est le deuxième article de la série ; il suppose les bases du [parcours 1](01-recherche-vectorielle.md).
 - **Lecteurs** : architectes, développeurs et administrateurs qui exploitent ou choisissent un moteur de recherche.
-- **Promesse** : mettre en œuvre la même recherche hybride sur les trois moteurs, comprendre le calcul RRF, et connaître les pièges qui faussent le résultat sans erreur visible.
+- **Promesse** : mettre en œuvre la meilleure recherche hybride possible sur les trois moteurs, mesurer ce que chaque levier apporte, et connaître les pièges qui dégradent la qualité sans erreur visible.
 - **Plan** : celui des étapes du parcours.
-  1. Le laboratoire aux versions de l'article.
-  2. Pourquoi l'hybride.
-  3. Le principe du RRF.
-  4. Solr 10.1 : la Combined Query, et le piège du score.
-  5. Elasticsearch : le retriever `rrf`, la licence, et le piège de la requête `semantic`.
-  6. OpenSearch : la requête `hybrid`, le mode fusion de la 3.10 et les search pipelines.
-  7. La fenêtre de fusion, un même réglage sous trois noms.
-  8. Améliorer la jambe lexicale (aperçu).
-  9. Paginer un résultat hybride.
+  1. Le laboratoire.
+  2. La mesure.
+  3. Le point de départ, et pourquoi l'hybride.
+  4. Soigner la jambe lexicale.
+  5. Une jambe vectorielle sans perte.
+  6. Le modèle d'embedding.
+  7. La fusion.
+  8. Le rerank par cross-encoder.
+  9. Les pièges.
   10. Avis du praticien et tableau de synthèse.
-- **Constats d'es-labs** : l'article cite aussi l'étude comparative d'es-labs, menée sur un autre corpus avec les mêmes versions des moteurs (document `etude-comparative-ecarts-moteurs.md`, sections §8, §9, §18, §20, §22). Ce parcours en reproduit les points principaux sur le jeu Wikipédia.
-- **Hors périmètre** : rerank par cross-encoder après la fusion (article 5), découpage en passages, quantification.
-- **Matière de l'article** : les notes de `notes/02-recherche-hybride.md`, les captures de `captures/`, les requêtes de ce parcours et le bilan de l'étape 10. Le texte renvoie à ce dépôt, au tag `article-02`.
+- **Étude comparative** : plusieurs pièges viennent d'une étude comparative plus large des trois moteurs, menée par l'auteur sur un autre corpus et non publiée (mêmes versions de Solr et d'OpenSearch, Elasticsearch 9.4.1). Ce parcours reproduit chacun de ceux que l'article cite, Elasticsearch en 9.5.7.
+- **Hors périmètre** : LTR et late interaction (article 5), découpage en passages, quantification détaillée.
+- **Matière de l'article** : les notes de `notes/02-recherche-hybride.md`, les captures de `captures/`, les tableaux de `make evaluer`, les requêtes de ce parcours et le bilan de l'étape 10. Le texte renvoie à ce dépôt, au tag `article-02`.
 
 ## Mode d'emploi
 
-Le parcours se suit dans l'ordre ; compter deux heures. Chaque étape donne :
+Le parcours se suit dans l'ordre ; compter une demi-journée. Chaque étape donne :
 - **Objectif** : ce qu'on apprend ;
 - **À faire** : commandes ou requêtes à lancer ;
-- **À observer** : ce qu'il faut regarder dans les réponses ;
+- **À observer** : ce qu'il faut regarder ; les chiffres « chez moi » sont ceux de la préparation du parcours ;
 - **Pourquoi** : l'explication ;
 - 📸 les copies d'écran à prendre, enregistrées dans `captures/` sous le nom indiqué, fenêtre du navigateur à 1600 × 1000 comme au parcours 1 ;
 - **Mes notes** : la section du fichier de notes où consigner ce qu'on a vu (`make notes PARCOURS=02` crée le fichier).
 
-Les requêtes Elasticsearch se lancent dans la console de Kibana, celles d'OpenSearch dans la console de Dashboards, celles de Solr dans le terminal. Comme au parcours 1, le vecteur de la requête se prépare avec `make vecteur` et se place dans la variable `vecteur` de la console de Kibana ; dans Dashboards, il se colle à la place de `[ …coller le vecteur… ]`.
+Les requêtes Elasticsearch se lancent dans la console de Kibana, celles d'OpenSearch dans la console de Dashboards, celles de Solr dans le terminal. Les vecteurs de requête se préparent avec `make vecteur` (`MODELE=m3` pour bge-m3) et se placent, comme au parcours 1, dans la variable `vecteur` de la console de Kibana ou à la place de `[ …coller le vecteur… ]` dans Dashboards.
 
 ---
 
-## Étape 1 : mettre le laboratoire aux versions de l'article
+## Étape 1 : le laboratoire
 
-**Objectif** : repartir d'un laboratoire propre, aux versions du 24 novembre 2026.
+**Objectif** : repartir d'un laboratoire propre, aux versions du 24 novembre 2026, avec trois index et le rerank.
 
 **À faire**
-Le lecteur de l'article se place sur le tag `article-02` (`git checkout article-02`) ; le tag `article-01` garde les versions du parcours 1.
+
+Le lecteur de l'article se place sur le tag `article-02` (`git checkout article-02`).
+
+1. **Le corpus** : le grand jeu `donnees/wikipedia-fr-grand.jsonl`, 3 700 introductions d'articles de Wikipédia sur les six thèmes du parcours 1 (dont ses 909 articles), versionné dans le dépôt. `make wikipedia-grand` le reconstruit (environ une heure et demie, débit limité par Wikipédia ; le résultat diffère, Wikipédia évoluant, et les jugements de l'étape 2 ne s'appliquent qu'au jeu versionné).
+2. **Où tournent les modèles** : E5-small tourne toujours dans le laboratoire (service `tei`). bge-m3 et le cross-encoder tournent soit dans le laboratoire (services `tei-m3` et `tei-rerank`, démarrés par `make up` ; compter une vingtaine de Go de mémoire pour les deux sur CPU, et près d'une heure pour vectoriser le jeu avec bge-m3), soit sur un serveur TEI distant, beaucoup plus rapide sur GPU : renseigner `TEI_M3_URL` et `TEI_RERANK_URL` dans `.env` (voir `env.sample`).
+3. **Ports** : si une autre stack occupe les ports par défaut (par exemple une autre installation des moteurs), copier `env.sample` en `.env` avant `make up`, et remplacer les ports dans les commandes de ce parcours (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602).
+4. Démarrer et créer les index :
 ```bash
-make reset     # les index du parcours 1 sont recréés plus bas
+make reset                  # repartir de zéro
 make up
 make status
-```
-Puis recréer les index `wikipedia` : étape 3 du [parcours 1](01-recherche-vectorielle.md#étape-3--déclarer-un-champ-vectoriel-dans-chaque-moteur) (collection Solr et ses champs, `PUT wikipedia` dans Kibana et dans Dashboards), puis :
-```bash
 make outils
-make vectoriser      # inutile si donnees/wikipedia-fr-vecteurs.jsonl existe déjà
-make indexer-tous
+make creer-index INDEX=wikipedia-grand                               # analyse standard, E5 : le point de départ
+make creer-index INDEX=wikipedia-grand-fr ANALYSE=fr                 # analyse française, E5
+make creer-index INDEX=wikipedia-grand-m3-fr MODELE=m3 ANALYSE=fr    # analyse française, bge-m3
+make vectoriser FICHIER=donnees/wikipedia-fr-grand.jsonl             # E5 → donnees/wikipedia-fr-grand-vecteurs.jsonl
+make vectoriser FICHIER=donnees/wikipedia-fr-grand.jsonl MODELE=m3   # bge-m3 → donnees/wikipedia-fr-grand-vecteurs-m3.jsonl
+make indexer-tous INDEX=wikipedia-grand FICHIER=donnees/wikipedia-fr-grand-vecteurs.jsonl TEXTE_RERANK=1
+make indexer-tous INDEX=wikipedia-grand-fr FICHIER=donnees/wikipedia-fr-grand-vecteurs.jsonl TEXTE_RERANK=1
+make indexer-tous INDEX=wikipedia-grand-m3-fr FICHIER=donnees/wikipedia-fr-grand-vecteurs-m3.jsonl TEXTE_RERANK=1
 ```
-Vérifier les versions :
+5. Activer l'essai de licence d'Elasticsearch (Kibana : `POST _license/start_trial?acknowledge=true`), puis brancher le rerank :
 ```bash
-curl -s localhost:9200 | grep number
-curl -s localhost:9201 | grep number
-curl -s "localhost:8983/solr/admin/info/system?wt=json" | grep -o '"solr-spec-version":"[^"]*"'
+make rerank
 ```
 
-**Si une autre stack occupe les ports par défaut** (par exemple es-labs) : soit l'arrêter, soit copier `env.sample` en `.env` avant `make up` (`cp env.sample .env`), qui publie le laboratoire sur des ports libres (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602, TEI 8088), et remplacer les ports dans les commandes de ce parcours.
-
-**À observer** : `9.4.1`, `3.10.0`, `10.1.0`.
+**À observer**
+- `make status` : tous les services répondent, y compris les deux serveurs TEI de bge-m3 et du rerank.
+- `outils/creer_index.py` crée chaque collection Solr avec sa propre copie de la configuration (`<index>.AUTOCREATED`). Créer plusieurs collections avec `"config": "_default"` les ferait partager le même schéma : la deuxième échouerait sur un type de champ déjà déclaré.
+- Chaque document reçoit un champ `rerank_texte` (« titre. texte ») : le texte soumis au cross-encoder, identique dans les trois moteurs.
 
 **Mes notes** : section « Étape 1 ».
 
 ---
 
-## Étape 2 : pourquoi l'hybride
+## Étape 2 : la mesure
 
-**Objectif** : voir sur des exemples ce que la recherche lexicale et la recherche vectorielle font bien, et mal.
+**Objectif** : savoir dire qu'un réglage est meilleur qu'un autre.
 
 **À faire**
+- Ouvrir `donnees/jugements-wikipedia.jsonl` : 50 requêtes et, pour chacune, les documents jugés avec leur note (2 : très pertinent ; 1 : pertinent ; 0 : non pertinent). Les requêtes sont de trois types : des noms propres et des codes (15 requêtes, comme « AOC Banon », « Kepler-90 i »), des reformulations (21, comme « petit gâteau en forme de coquillage »), des requêtes mixtes (14, comme « fromage à pâte molle », « cépage du Piémont »). Environ 4 000 documents sont jugés.
+- Relire les jugements et corriger ce qui ne convient pas. Ils ont été proposés par un modèle de langage, à partir du titre et du début de chaque document ; ma relecture fait foi.
+- Lancer une première mesure :
 ```bash
-make hybride Q="AOC Banon"
-make hybride Q="gâteau des rois mangé à l'Épiphanie"
-make hybride Q="Pérail"
+make evaluer CONFIGS="bm25"
+make evaluer CONFIGS="--liste"     # toutes les configurations mesurables
 ```
-`make hybride` lance la même recherche hybride sur les trois moteurs (détails à l'étape 3). Pour cette étape, ne regarder que les colonnes `lex` et `vec` : le rang du document dans la jambe lexicale (BM25) et dans la jambe vectorielle (kNN).
 
-Pour voir les deux listes elles-mêmes, dans Kibana :
-```
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source
-{ "size": 5, "_source": ["titre"],
-  "query": { "multi_match": { "query": "AOC Banon", "fields": ["titre", "texte"] } } }
+**À observer**
+- Trois chiffres par moteur : **nDCG@10** (qualité du top 10, en tenant compte de l'ordre et des notes), **rappel@10** et **rappel@50** (part des documents pertinents retrouvés dans les 10 et les 50 premiers).
+- Comment les documents ont été choisis pour être jugés : la méthode du *pooling*. Pour chaque requête, les 20 premiers résultats de toutes les configurations, sur les trois moteurs, ont été réunis puis jugés (`make pool-jugements` ajoute ceux qui manquent après un nouveau réglage). Un document jamais remonté n'est pas jugé et compte pour non pertinent.
 
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source
-{ "size": 5, "_source": ["titre"],
-  "knn": { "field": "vecteur", "query_vector": "${vecteur}", "k": 5, "num_candidates": 100 } }
-```
-(variable `vecteur` : `make -s vecteur Q="AOC Banon" > /tmp/v.json`).
+**Les deux mesures, en bref**
+- **Rappel@k** : la part des documents pertinents (note 1 ou 2) que le moteur a placés dans ses k premiers résultats. Avec 4 documents pertinents dont 3 dans le top 10, le rappel@10 vaut 0,75. Il ne tient compte ni de l'ordre, ni du degré de pertinence. Le rappel@50 dit si les bons documents sont au moins parmi les candidats, ce qui compte avant un rerank.
+- **nDCG@10** (*normalized Discounted Cumulative Gain*) : chaque document du top 10 rapporte un gain selon sa note (2^note − 1 : 3 pour un document très pertinent, 1 pour un pertinent), divisé par log2(rang + 1) : un même document rapporte moins en 5e position qu'en 1re. La somme est rapportée à celle du classement idéal (les meilleurs documents connus, dans le bon ordre) : 1 est le classement parfait, 0 aucun document pertinent dans le top 10. C'est la mesure qui ressemble le plus à ce que voit l'utilisateur : la première page, et son ordre.
+- Pour aller plus loin : K. Järvelin et J. Kekäläinen, « Cumulated gain-based evaluation of IR techniques », *ACM Transactions on Information Systems*, 2002 ([doi:10.1145/582415.582418](https://doi.org/10.1145/582415.582418)), l'article qui a introduit le DCG ; [Discounted cumulative gain](https://en.wikipedia.org/wiki/Discounted_cumulative_gain) et [Précision et rappel](https://fr.wikipedia.org/wiki/Pr%C3%A9cision_et_rappel) (Wikipédia).
 
-**À observer** (chez moi, Elasticsearch)
-- « AOC Banon » : BM25 trouve le Banon, le Pélardon, la liste des AOC laitières. Le kNN trouve le Banon en premier, puis des documents sans rapport (une personne, des exoplanètes) : un sigle et un nom propre portent peu de sens pour le modèle.
-- « gâteau des rois mangé à l'Épiphanie » : le kNN place la galette des rois en tête et reste dans les gâteaux ; BM25 remonte aussi un château, pour le mot « rois ».
-- « Pérail » : un seul document contient le mot ; le kNN rend quand même k documents, dont des sans-rapport. L'hybride les garde : la fusion ne sait pas qu'un document est hors sujet, elle ne voit que des rangs.
+**Pourquoi** : sans mesure, « meilleur » n'est qu'une impression tirée de deux ou trois requêtes. Le nDCG@10 récompense un document très pertinent en tête plus qu'en fin de page. Le jeu reste modeste (3 700 documents, 50 requêtes) : un écart de quelques millièmes n'est pas significatif ; on retient les tendances nettes et la méthode. Sur un premier jeu de 909 documents et 28 requêtes, les leviers se classaient dans le même ordre, avec des scores plus élevés ; le grand jeu, avec quatre fois plus de documents voisins (autres fromages, autres exoplanètes), est plus difficile et fait apparaître des effets que le petit masquait (étapes 5 et 7).
 
-**Pourquoi** : la recherche lexicale est précise sur les mots rares, les noms propres et les codes ; la recherche vectorielle comprend les reformulations, mais rend toujours k voisins, pertinents ou non. L'hybride vise le meilleur des deux.
-
-📸 `02-banon.png`
-- **Où** : le terminal, après `clear`.
-- **Visible** : `make hybride Q="AOC Banon"` et le bloc Elasticsearch de la sortie (rangs `lex` et `vec` de chaque document).
-- **Montre** : un document fort dans une jambe et absent de l'autre.
+📸 `02-jugements.png`
+- **Où** : l'éditeur de texte.
+- **Visible** : une ligne de `donnees/jugements-wikipedia.jsonl`, par exemple celle de « petit gâteau en forme de coquillage », avec quelques documents et leurs notes.
+- **Montre** : à quoi ressemble un jugement.
 
 **Mes notes** : section « Étape 2 ».
 
 ---
 
-## Étape 3 : le principe du RRF
+## Étape 3 : le point de départ, et pourquoi l'hybride
 
-**Objectif** : comprendre le calcul de la fusion, et pourquoi il n'utilise pas les scores.
+**Objectif** : mesurer chaque jambe seule, puis l'hybride RRF du parcours 1 « tel quel ».
 
 **À faire**
 ```bash
-make hybride Q="fromage à pâte molle"
+make evaluer CONFIGS="bm25 knn-e5 rrf-base"
+make hybride Q="AOC Banon" INDEX=wikipedia-grand
+make hybride Q="gâteau des rois mangé à l'Épiphanie" INDEX=wikipedia-grand
+make hybride Q="Pérail" INDEX=wikipedia-grand
 ```
+`make hybride` lance la même recherche RRF sur un index des trois moteurs (ajouter `INDEX=wikipedia-grand` à chaque commande ; défaut : `wikipedia`, l'index du parcours 1) et affiche, pour chaque document, son rang dans la jambe lexicale (`lex`), dans la jambe vectorielle (`vec`), le score rendu et le score RRF attendu.
 
-**À observer**
-- La colonne `score` est le score rendu par le moteur ; la colonne `attendu` est la somme de `1 / (60 + rang)` sur les deux jambes, calculée par l'outil. Elles sont égales : chaque moteur applique bien le RRF.
-- Un document au rang 1 d'une seule jambe vaut 1/61 ≈ 0,0164 ; un document au rang 4 des deux jambes vaut 2/64 ≈ 0,0313 et passe devant. Le RRF récompense l'accord entre les deux listes.
-- Les **jambes lexicales diffèrent** entre Solr et les deux autres : « Fromage à pâte fraîche » est 1er partout, mais Livarot est 2e dans Solr et 4e dans Elasticsearch. Analyse du texte (`text_general` dans Solr, `standard` ailleurs) et requête multi-champs (`edismax`, `multi_match`) ne sont pas les mêmes. Les jambes vectorielles, elles, sont identiques dans les trois moteurs sur ce jeu.
-- Elasticsearch et OpenSearch donnent le même classement, aux scores près dans OpenSearch pour Coulommiers et Langres (voir étape 6).
+**À observer** (chez moi, nDCG@10)
 
-**Pourquoi** : RRF (*Reciprocal Rank Fusion*) additionne `1 / (k + rang)` sur chaque liste où le document apparaît. Les scores BM25 (sans borne) et les similarités cosinus (entre 0 et 1) ne sont pas comparables ; les rangs le sont. La constante `k` (60 par défaut dans les trois moteurs) amortit l'écart entre les premiers rangs.
+| | Solr | Elasticsearch | OpenSearch |
+|---|---|---|---|
+| BM25 seul (`bm25`) | 0,732 | 0,745 | 0,745 |
+| kNN E5 seul (`knn-e5`, index `wikipedia-grand-fr`) | 0,621 | 0,667 | 0,658 |
+| Hybride RRF de départ (`rrf-base`) | 0,741 | 0,748 | 0,747 |
+
+- L'hybride « tel quel » ne bat BM25 que de peu (0,748 contre 0,745 pour Elasticsearch) : avec un modèle léger et des réglages par défaut, la jambe vectorielle est nettement plus faible que la jambe lexicale, et la fusion n'en tire presque rien. Son rappel@50, en revanche, passe de 0,77 à 0,87 : elle rassemble plus de bons candidats. Les étapes suivantes renforcent chaque jambe.
+- « AOC Banon » : BM25 trouve le Banon, puis d'autres fromages ; le kNN trouve le Banon en 2e position, puis des documents sans rapport (un mot d'une autre langue, des exoplanètes, un tableau). « gâteau des rois mangé à l'Épiphanie » : les deux jambes s'accordent (Gâteau des rois, Galette des rois), et le RRF récompense cet accord. « Pérail » : un seul document contient le mot ; le kNN rend quand même k documents, et la fusion les garde, car elle ne voit que des rangs.
+- La colonne `attendu` est égale à la colonne `score` dans les trois moteurs : chacun applique bien le RRF, `1 / (60 + rang)` sommé sur les deux jambes.
+- Solr ne classe pas comme Elasticsearch et OpenSearch : sa jambe lexicale diffère (analyse `text_general`, requête `edismax`), les jambes vectorielles sont identiques.
+
+**Pourquoi** : la recherche lexicale est précise sur les mots rares, les noms propres et les codes ; la recherche vectorielle comprend les reformulations, mais rend toujours k voisins, pertinents ou non. RRF additionne les inverses des rangs : il récompense l'accord entre les deux listes, sans avoir à comparer des scores BM25 (sans borne) et des similarités cosinus (entre 0 et 1).
+
+📸 `03-depart.png`
+- **Où** : le terminal, après `clear`.
+- **Visible** : `make evaluer CONFIGS="bm25 knn-e5 rrf-base"` et son tableau.
+- **Montre** : le point de départ chiffré.
 
 📸 `03-rrf-calcul.png`
-- **Où** : le terminal, après `clear`.
-- **Visible** : `make hybride Q="fromage à pâte molle"` et le bloc Solr ou Elasticsearch, avec les colonnes `score`, `attendu`, `lex`, `vec`.
-- **Montre** : le score RRF se recalcule à la main à partir des rangs.
+- **Où** : le terminal.
+- **Visible** : `make hybride Q="AOC Banon" INDEX=wikipedia-grand` et le bloc Elasticsearch (colonnes `score`, `attendu`, `lex`, `vec`).
+- **Montre** : un document fort dans une seule jambe, et le calcul RRF.
 
 **Mes notes** : section « Étape 3 ».
 
 ---
 
-## Étape 4 : Solr 10.1, la Combined Query
+## Étape 4 : soigner la jambe lexicale
 
-**Objectif** : écrire une requête hybride dans Solr, et rencontrer ses deux pièges.
+**Objectif** : donner à BM25 une analyse adaptée au français, et vérifier l'effet des poids de champs.
 
 **À faire**
-
-1. Déclarer le composant et le handler `/hybrid` (absents de la configuration `_default`) :
 ```bash
-curl -s localhost:8983/solr/wikipedia/config -H 'Content-Type: application/json' -d '{
-  "add-searchcomponent": {"name":"combined_query", "class":"solr.CombinedQueryComponent"},
-  "add-requesthandler": {"name":"/hybrid", "class":"solr.CombinedQuerySearchHandler"}}'
+make evaluer CONFIGS="bm25 bm25-fr bm25-fr-titre3"
+```
+Comparer les analyses (Kibana, puis la même chose dans Dashboards) :
+```
+POST wikipedia-grand/_analyze
+{ "field": "texte", "text": "Les châteaux de la Loire" }
+
+POST wikipedia-grand-fr/_analyze
+{ "field": "texte", "text": "Les châteaux de la Loire" }
+```
+Solr :
+```bash
+curl -s "localhost:8983/solr/wikipedia-grand-fr/analysis/field?analysis.fieldname=texte&analysis.fieldvalue=Les%20ch%C3%A2teaux%20de%20la%20Loire&wt=json" | grep -o '"text":"[^"]*"' | tail -4
 ```
 
-2. La requête hybride : deux sous-requêtes nommées, combinées par RRF.
-```bash
-make -s vecteur Q="fromage à pâte molle" > /tmp/v.json
-curl -s localhost:8983/solr/wikipedia/hybrid -H 'Content-Type: application/json' -d '{
-  "queries": {
-    "lexical":   {"edismax": {"query": "fromage à pâte molle", "qf": "titre texte"}},
-    "vectoriel": {"knn": {"f": "vecteur", "topK": 50, "query": "'"$(cat /tmp/v.json)"'"}}},
-  "limit": 10, "fields": ["id", "titre", "score"],
-  "params": {"combiner": true, "combiner.query": ["lexical", "vectoriel"],
-             "combiner.algorithm": "rrf", "combiner.rrf.k": "60"}}'
-```
+**À observer** (chez moi, nDCG@10 Solr / Elasticsearch / OpenSearch)
+- Analyse française (`bm25-fr`) : 0,764 / 0,774 / 0,774, contre 0,732 / 0,745 / 0,745. Le rappel@50 passe de 0,77 à 0,86 ou 0,87.
+- Le titre trois fois plus fort (`bm25-fr-titre3`, `titre^3`) **dégrade** fortement la qualité : 0,533 / 0,535 / 0,535. L'intuition « le titre compte plus » est fausse sur ce jeu : les titres sont courts et les requêtes descriptives trouvent leur réponse dans le texte.
+- `_analyze` : l'analyseur standard rend `les`, `châteaux`, `de`, `la`, `loire` ; l'analyseur `french` d'Elasticsearch et d'OpenSearch, comme le type `text_fr` de Solr, rend `chateau`, `loir` : mots vides retirés, accents et pluriels ramenés à une racine. Le radical n'est pas un mot (« loir ») : il suffit qu'il soit le même à l'indexation et à la requête.
+- Synonymes : non retenus ici, faute de requête du jeu qui en aurait besoin ; un dictionnaire de synonymes se justifie par des requêtes réelles qui échouent, pas par principe.
 
-3. **Premier piège, la fenêtre** : comparer avec `make hybride Q="fromage à pâte molle"`. Les scores de Solr ne sont pas les mêmes : plusieurs documents valent 1/61 = 0,01639, comme s'ils n'étaient que dans une liste. Ajouter `"shards.rows": "50"` dans `params` et relancer.
+**Pourquoi** : sans analyse de la langue, « château » ne trouve pas « châteaux » et les mots vides pèsent dans le score. Les poids de champs se règlent à la mesure : un poids posé « au jugé » peut faire perdre plus qu'il ne rapporte.
 
-4. **Second piège, le score** : relancer la requête de départ avec `"fields": ["id", "score"]` seulement.
-
-5. Essayer une combinaison linéaire : `"combiner.algorithm": "linear"`.
-
-**À observer**
-- Sans `shards.rows`, chaque sous-requête ne rend que `start + rows` documents, ici 10 : la fusion ne porte que sur deux top 10, même si `topK` vaut 50. Avec `shards.rows` à 50, le classement change (Fromage à pâte fraîche, Époisses et Munster remontent) et rejoint celui de `make hybride`. Autre solution : demander `limit` 50 et ne garder que les 10 premiers.
-- Avec `fields` réduit à `id` et `score`, les scores n'ont plus rien de RRF (des valeurs autour de 0,94 ou de 5 : le score cosinus ou BM25 d'une des jambes) ; `maxScore` reste juste. C'est un bug connu (SOLR-18676, ouvert le 20 novembre 2026, sans correctif publié) : la recherche se fait en une seule passe, sans la phase qui remplace le score. Contournement : demander au moins un autre champ stocké.
-- `linear` est refusé : `Unknown Combining algorithm: linear`. Solr 10.1 ne propose que `rrf`.
-
-**Pourquoi** : `/hybrid` force une recherche distribuée, même sur un seul shard ; la fusion se fait sur le nœud coordinateur, à partir de ce que chaque shard a rendu. D'où l'importance de `shards.rows` (ajouté en 10.1, SOLR-18290), qui fixe le nombre de candidats par sous-requête. La Combined Query est absente de Solr 10.0.0 (parcours 1) : il n'y avait que la combinaison booléenne ou le rerank.
-
-📸 `04-solr-hybrid.png`
-- **Où** : le terminal, après `clear`.
-- **Visible** : la commande `curl` de la requête hybride (le terminal montre `$(cat /tmp/v.json)`, pas le vecteur) et la liste des dix documents avec leurs scores.
-- **Montre** : la syntaxe de la Combined Query.
-
-📸 `04-solr-fenetre.png`
+📸 `04-lexical.png`
 - **Où** : le terminal.
-- **Visible** : les deux listes, sans puis avec `shards.rows`, l'une au-dessus de l'autre (filtrer avec `| grep -E '"titre"|"score"'` si besoin).
-- **Montre** : la fenêtre de fusion change le résultat.
+- **Visible** : `make evaluer CONFIGS="bm25 bm25-fr bm25-fr-titre3"` et son tableau.
+- **Montre** : le gain de l'analyse française, et la perte d'un poids posé au jugé.
 
-📸 `04-solr-score-faux.png`
-- **Où** : le terminal.
-- **Visible** : la réponse avec `fields` réduit à `id` et `score` : des scores autour de 0,94 et de 5, et `maxScore` à 0,0317.
-- **Montre** : le bug SOLR-18676.
+📸 `04-analyse.png`
+- **Où** : la console de Kibana.
+- **Visible** : les deux `_analyze` et leurs jetons.
+- **Montre** : ce que change l'analyseur `french`.
 
 **Mes notes** : section « Étape 4 ».
 
 ---
 
-## Étape 5 : Elasticsearch, le retriever `rrf`
+## Étape 5 : une jambe vectorielle sans perte
 
-**Objectif** : écrire la même requête dans Elasticsearch, voir ce que coûte la licence, et rencontrer le piège de la requête `semantic`.
+**Objectif** : s'assurer que la recherche approchée (HNSW) ne perd pas de voisins.
 
 **À faire**
-
-1. Le retriever `rrf`, licence `basic` (variable `vecteur` de la console : « fromage à pâte molle ») :
+```bash
+make evaluer CONFIGS="knn-e5 knn-e5-sans-perte knn-m3 knn-m3-sans-perte"
+make comparer Q="les violons fabriqués à Crémone"     # rappel face au calcul exact (parcours 1, index wikipedia)
 ```
-GET _license
-
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source,error.reason
-{
-  "size": 10, "_source": ["titre"],
-  "retriever": { "rrf": {
-    "retrievers": [
-      { "standard": { "query": { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } } } },
-      { "knn": { "field": "vecteur", "query_vector": "${vecteur}", "k": 50, "num_candidates": 100 } }
-    ],
-    "rank_window_size": 50, "rank_constant": 60 } }
-}
-```
-2. Activer l'essai de 30 jours (`POST _license/start_trial?acknowledge=true`), puis relancer.
-3. En contrepoint, le retriever `linear`, avec normalisation et poids :
-```
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source
-{
-  "size": 10, "_source": ["titre"],
-  "retriever": { "linear": {
-    "retrievers": [
-      { "retriever": { "standard": { "query": { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } } } },
-        "weight": 0.3, "normalizer": "minmax" },
-      { "retriever": { "knn": { "field": "vecteur", "query_vector": "${vecteur}", "k": 50, "num_candidates": 100 } },
-        "weight": 0.7, "normalizer": "minmax" }
-    ],
-    "rank_window_size": 50 } }
-}
-```
-4. **Le piège de la requête `semantic`** : il faut l'index `wikipedia-semantique` de l'[étape 7 du parcours 1](01-recherche-vectorielle.md#elasticsearch--semantic_text), rempli avec les 909 documents. Le plus simple : le recréer, puis le remplir à partir de `wikipedia` (une à deux minutes, le modèle E5 tourne dans le nœud) :
-```
-PUT wikipedia-semantique
-{ "mappings": { "properties": {
-    "titre": { "type": "text" },
-    "contenu": { "type": "semantic_text", "inference_id": ".multilingual-e5-small-elasticsearch" } } } }
-
-POST _reindex?wait_for_completion=true
-{ "source": { "index": "wikipedia", "_source": ["titre", "texte"] },
-  "dest": { "index": "wikipedia-semantique" },
-  "script": { "source": "ctx._source.contenu = ctx._source.remove('texte')" } }
-```
-Puis compter les candidats que la jambe sémantique fournit à la fusion, en neutralisant la jambe lexicale (`match_none`) :
-```
-POST wikipedia-semantique/_search?filter_path=hits.total
-{
-  "size": 10,
-  "retriever": { "rrf": {
-    "retrievers": [
-      { "standard": { "query": { "match_none": {} } } },
-      { "standard": { "query": { "semantic": { "field": "contenu", "query": "fromage à pâte molle" } } } }
-    ],
-    "rank_window_size": 50 } }
-}
-
-POST wikipedia-semantique/_search?filter_path=hits.total
-{
-  "size": 10,
-  "retriever": { "rrf": {
-    "retrievers": [
-      { "standard": { "query": { "match_none": {} } } },
-      { "standard": { "query": { "knn": { "field": "contenu", "k": 50,
-          "query_vector_builder": { "text_embedding": { "model_text": "fromage à pâte molle" } } } } } }
-    ],
-    "rank_window_size": 50 } }
-}
-```
+Les réglages « sans perte » de `outils/evaluer.py` :
+- Solr : `efSearchScaleFactor` à 4 dans la requête `knn` (quatre fois plus de candidats explorés dans le graphe) ;
+- Elasticsearch : `num_candidates` à 200 au moins et `"rescore_vector": { "oversample": 10 }` (dix fois plus de candidats recalculés avec les vecteurs complets après la quantification BBQ) ;
+- OpenSearch : `"method_parameters": { "ef_search": 200 }`.
 
 **À observer**
-- En licence `basic`, le `rrf` est refusé : `current license is non-compliant for [Reciprocal Rank Fusion (RRF)]` (403). La recherche kNN et `dense_vector` restent gratuites ; le RRF, `linear` et l'API d'inférence demandent une licence Enterprise (grille des souscriptions d'Elastic).
-- Avec l'essai : le même classement que `make hybride`, aux mêmes scores.
-- `linear` donne un autre classement (Époisses en tête) : il combine des scores normalisés entre 0 et 1, pondérés ; le résultat dépend des poids. OpenSearch donne exactement les mêmes scores avec la même normalisation (étape 6).
-- Requête `semantic` : `hits.total` vaut 10, la `size` de la requête, et non 50 : la jambe sémantique n'apporte que 10 candidats à la fusion, quelle que soit la fenêtre. Avec `knn` et `k` à 50 : 50. Sans `rrf`, les deux requêtes donnent le même classement et les mêmes scores à `k` égal.
+- Avec E5, Solr passe de 0,621 à 0,658 (rappel@50 de 0,74 à 0,77) et rejoint presque Elasticsearch et OpenSearch (0,667 et 0,668), dont les réglages par défaut perdaient déjà peu. Avec bge-m3, aucune différence (0,724 partout).
+- Sur le jeu de 909 documents, l'écart de Solr n'était que de 0,004 : la perte des réglages par défaut grandit avec l'index.
+- `make comparer` montre, requête par requête, les voisins manqués avec les réglages par défaut (parcours 1, étape 5).
 
-**Pourquoi** : la requête `semantic` règle son kNN sur la `size` de la requête, pas sur la fenêtre du retriever parent. Elle est plus simple à écrire mais masque le nombre de candidats ; la documentation la qualifie de « legacy » et le forum d'Elastic conseille la requête vectorielle explicite dès qu'il faut régler ce nombre. Constat d'es-labs (§20), reproduit ici.
-
-📸 `05-es-licence-rrf.png`
-- **Où** : la console de Kibana, licence `basic`.
-- **Visible** : la requête `rrf` à gauche ; à droite, l'erreur 403 et `Reciprocal Rank Fusion (RRF)`.
-- **Montre** : le RRF d'Elasticsearch demande une licence payante.
-
-📸 `05-es-rrf.png`
-- **Où** : la console de Kibana, après l'essai.
-- **Visible** : la requête `rrf` et les dix `_score` et `titre`.
-- **Montre** : la syntaxe du retriever `rrf`.
-
-📸 `05-es-semantic-fenetre.png`
-- **Où** : la console de Kibana.
-- **Visible** : les deux requêtes de comptage l'une sous l'autre à gauche ; la réponse de la seconde à droite (`"value": 50`). Prendre aussi la réponse de la première (`"value": 10`), en une seconde capture `05-es-semantic-fenetre-2.png` si elle n'entre pas.
-- **Montre** : la requête `semantic` prive la fusion de candidats.
+**Pourquoi** : chaque moteur a son propre compromis rappel / temps de réponse par défaut. Sur un gros index, la perte de rappel grandit ; la règle est de mesurer le rappel du kNN face au calcul exact sur un échantillon, puis de régler le paramètre propre à chaque moteur.
 
 **Mes notes** : section « Étape 5 ».
 
 ---
 
-## Étape 6 : OpenSearch, la requête `hybrid`
+## Étape 6 : le modèle d'embedding
 
-**Objectif** : écrire la même requête dans OpenSearch, de deux façons : le mode fusion de la 3.10 et la search pipeline.
+**Objectif** : mesurer ce qu'apporte un modèle plus fort, et ce qu'il coûte.
 
-**À faire** (Dashboards ; vecteur de « fromage à pâte molle » collé dans les deux `knn`)
-
-1. Le **mode fusion**, nouveau en 3.10 : la fusion se décrit dans la requête, sans pipeline.
-```
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source
-{
-  "size": 10, "_source": ["titre"],
-  "query": { "hybrid": {
-    "fusion": { "window_size": 50, "combination": { "technique": "rrf", "rank_constant": 60 } },
-    "queries": [
-      { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } },
-      { "knn": { "vecteur": { "vector": [ …coller le vecteur… ], "k": 50 } } }
-    ] } }
-}
-```
-2. La **search pipeline**, la façon disponible depuis les versions 2.x :
-```
-PUT _search/pipeline/rrf
-{ "phase_results_processors": [
-    { "score-ranker-processor": { "combination": { "technique": "rrf", "rank_constant": 60 } } } ] }
-
-POST wikipedia/_search?search_pipeline=rrf&filter_path=hits.hits._score,hits.hits._source
-{
-  "size": 10, "_source": ["titre"],
-  "query": { "hybrid": {
-    "pagination_depth": 50,
-    "queries": [
-      { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } },
-      { "knn": { "vecteur": { "vector": [ …coller le vecteur… ], "k": 50 } } }
-    ] } }
-}
-```
-3. En contrepoint, une combinaison linéaire en mode fusion :
-```
-POST wikipedia/_search?filter_path=hits.hits._score,hits.hits._source
-{
-  "size": 10, "_source": ["titre"],
-  "query": { "hybrid": {
-    "weights": [0.3, 0.7],
-    "fusion": { "window_size": 50,
-                "normalization": { "technique": "min_max" },
-                "combination": { "technique": "arithmetic_mean" } },
-    "queries": [
-      { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } },
-      { "knn": { "vecteur": { "vector": [ …coller le vecteur… ], "k": 50 } } }
-    ] } }
-}
+**À faire**
+```bash
+make evaluer CONFIGS="knn-e5-sans-perte knn-m3-sans-perte rrf-fr-e5 rrf-fr-m3"
+curl -s "localhost:9200/_cat/indices/wikipedia-grand*?v&h=index,docs.count,store.size"
 ```
 
-**À observer**
-- Tout est gratuit, sans licence.
-- La pipeline donne exactement le classement et les scores d'Elasticsearch.
-- Le mode fusion donne le même classement, mais Coulommiers et Langres n'ont pas tout à fait les mêmes scores : ils ont le même score BM25 (5,0032), et l'ordre entre ex æquo n'est pas le même dans la jambe lexicale du mode fusion (rangs 10 et 11 inversés). À score égal, le rang, donc le score RRF, peut varier.
-- La combinaison linéaire donne les mêmes scores qu'Elasticsearch avec `linear` et `minmax` (0,94263 pour Époisses).
-- Dans les deux écritures, le `k` du `knn` doit valoir au moins la fenêtre : un `knn` rend au plus `k` documents par shard, quelle que soit la fenêtre.
+**À observer** (chez moi, nDCG@10)
+- kNN seul : 0,658 à 0,668 avec E5-small, 0,724 avec bge-m3.
+- Hybride RRF (analyse française) : 0,764 à 0,777 avec E5, 0,791 à 0,805 avec bge-m3.
+- Coût : 1 024 dimensions au lieu de 384 (2,7 fois plus de mémoire pour les vecteurs ; index Elasticsearch d'environ 18 Mo au lieu de 8 à 9 Mo), un modèle de plus de 2 Go au lieu de 470 Mo ; vectoriser les 3 700 documents prend près d'une heure sur CPU, moins d'une minute sur un GPU (E5-small, lui, demande une quarantaine de minutes sur CPU).
 
-**Pourquoi** : la search pipeline sépare la requête (les sous-requêtes) de la fusion (le processeur) ; le mode fusion de la 3.10 met tout dans la requête, comme Elasticsearch, et son `window_size` (100 par défaut) remplace `pagination_depth`. À vérifier pour l'article dans la documentation 3.10 : statut du mode fusion (expérimental ou non) et équivalence exacte avec la pipeline.
-
-📸 `06-os-fusion.png`
-- **Où** : la console de Dashboards.
-- **Visible** : la requête en mode fusion (vecteur replié) et les dix scores et titres.
-- **Montre** : la syntaxe du mode fusion.
-
-📸 `06-os-pipeline.png`
-- **Où** : la console de Dashboards.
-- **Visible** : `PUT _search/pipeline/rrf` et la requête avec `search_pipeline=rrf`, et sa réponse.
-- **Montre** : la fusion déclarée à part, dans une pipeline.
+**Pourquoi** : bge-m3 est multilingue et accepte des textes longs (8 192 tokens contre 512 pour E5) ; il gagne en finesse, au prix de la mémoire et du temps de calcul. Pour comparer deux modèles, il faut réindexer : c'est l'objet de l'article 6 (changer de modèle sans interruption).
 
 **Mes notes** : section « Étape 6 ».
 
 ---
 
-## Étape 7 : la fenêtre de fusion, un même réglage sous trois noms
+## Étape 7 : la fusion
 
-**Objectif** : voir comment la fenêtre change le résultat, et la nommer dans chaque moteur.
+**Objectif** : choisir la fusion par la mesure, et l'écrire dans chaque moteur.
 
 **À faire**
 ```bash
-make hybride Q="fromage à pâte molle" FENETRE=10
-make hybride Q="fromage à pâte molle" FENETRE=50
-make hybride Q="fromage à pâte molle" FENETRE=200
+make evaluer CONFIGS="rrf-fr-m3 rrf-fr-m3-k20 rrf-fr-m3-f10 rrf-fr-m3-f100 lin-fr-m3-30-70 lin-fr-m3-50-50 lin-fr-m3-70-30"
+```
+Puis écrire la meilleure fusion de chaque moteur (vecteur de « fromage à pâte molle » avec `make -s vecteur Q="fromage à pâte molle" MODELE=m3 > /tmp/v.json`).
+
+*Solr* : la Combined Query, RRF seulement.
+```bash
+curl -s localhost:8983/solr/wikipedia-grand-m3-fr/hybrid -H 'Content-Type: application/json' -d '{
+  "queries": {
+    "lexical":   {"edismax": {"query": "fromage à pâte molle", "qf": "titre texte"}},
+    "vectoriel": {"knn": {"f": "vecteur", "topK": 50, "efSearchScaleFactor": 4, "query": "'"$(cat /tmp/v.json)"'"}}},
+  "limit": 10, "fields": ["id", "titre", "score"],
+  "params": {"combiner": true, "combiner.query": ["lexical", "vectoriel"],
+             "combiner.algorithm": "rrf", "combiner.rrf.k": "60", "shards.rows": "50"}}'
 ```
 
-**À observer**
-- Avec une fenêtre de 10, des documents n'ont plus qu'une jambe (`–` dans `lex` ou `vec`) et reculent : Époisses, 1er du kNN, tombe au 5e rang, et Pérail, absent du kNN, entre dans le top 10. Entre 50 et 200, le top 10 ne bouge pas sur ce petit jeu.
-- **Les valeurs par défaut ne sont pas les mêmes** : sans `rank_window_size`, Elasticsearch prend la `size` de la requête (10) et rend exactement le résultat de `FENETRE=10` ; OpenSearch en mode fusion prend une fenêtre de 100, mais un `knn` sans `k` suffisant plafonne la jambe vectorielle ; Solr prend `start + rows`. À vérifier soi-même dans Kibana : retirer `rank_window_size` de la requête de l'étape 5 et mettre `k` à 10.
-- Le même réglage s'écrit :
+*Elasticsearch* : le retriever `linear`, ou `rrf`.
+```
+POST wikipedia-grand-m3-fr/_search?filter_path=hits.hits._score,hits.hits._source
+{
+  "size": 10, "_source": ["titre"],
+  "retriever": { "linear": {
+    "retrievers": [
+      { "retriever": { "standard": { "query": { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } } } },
+        "weight": 0.5, "normalizer": "minmax" },
+      { "retriever": { "knn": { "field": "vecteur", "query_vector": "${vecteur}", "k": 50, "num_candidates": 200,
+                                "rescore_vector": { "oversample": 10 } } },
+        "weight": 0.5, "normalizer": "minmax" }
+    ],
+    "rank_window_size": 50 } }
+}
+```
+Pour le RRF : `"rrf": { "retrievers": [ …les deux retrievers… ], "rank_window_size": 50, "rank_constant": 60 }`.
 
-| | Solr 10.1 | Elasticsearch 9.4 | OpenSearch 3.10 |
-|---|---|---|---|
-| Fusion RRF | `/hybrid`, `combiner.algorithm=rrf` | retriever `rrf` | requête `hybrid` + mode fusion ou `score-ranker-processor` |
-| Constante | `combiner.rrf.k` (60) | `rank_constant` (60) | `rank_constant` (60) |
-| Fenêtre | `shards.rows` ; sinon `start + rows` | `rank_window_size` (10 par défaut) | `fusion.window_size` (100) ou `pagination_depth` |
-| Plafond de la jambe vectorielle | `topK` | `k` | `k` |
-| Combinaison linéaire | non | retriever `linear` | normalisation + combinaison |
-| Licence | aucune | Enterprise | aucune |
+*OpenSearch* : la requête `hybrid` en mode fusion (nouveau en 3.10), sans pipeline.
+```
+POST wikipedia-grand-m3-fr/_search?filter_path=hits.hits._score,hits.hits._source
+{
+  "size": 10, "_source": ["titre"],
+  "query": { "hybrid": {
+    "weights": [0.5, 0.5],
+    "fusion": { "window_size": 50,
+                "normalization": { "technique": "min_max" },
+                "combination": { "technique": "arithmetic_mean" } },
+    "queries": [
+      { "multi_match": { "query": "fromage à pâte molle", "fields": ["titre", "texte"] } },
+      { "knn": { "vecteur": { "vector": [ …coller le vecteur… ], "k": 50, "method_parameters": { "ef_search": 200 } } } }
+    ] } }
+}
+```
+Pour le RRF : `"fusion": { "window_size": 50, "combination": { "technique": "rrf", "rank_constant": 60 } }`. La forme plus ancienne, une search pipeline avec le processeur `score-ranker-processor` et `pagination_depth` dans la requête, donne les mêmes scores qu'Elasticsearch.
 
-**Pourquoi** : RRF ne fusionne que ce que chaque jambe lui donne. Une fenêtre trop petite écarte des documents bien classés dans une seule liste ; une fenêtre plus grande coûte plus de calcul. Dans es-labs (§8), la fusion se comporte de façon comparable dans les trois moteurs une fois la fenêtre alignée ; les écarts restants viennent de la jambe sémantique.
+**À observer** (chez moi, nDCG@10 Solr / Elasticsearch / OpenSearch)
 
-📸 `07-fenetre.png`
+| Fusion | nDCG@10 | rappel@50 |
+|---|---|---|
+| RRF, fenêtre 50, k = 60 (`rrf-fr-m3`) | 0,791 / 0,797 / 0,805 | 0,92 |
+| RRF, k = 20 | 0,796 / 0,803 / 0,806 | 0,92 |
+| RRF, fenêtre 10 | 0,785 / 0,788 / 0,797 | 0,88 à 0,89 |
+| RRF, fenêtre 100 | 0,789 / 0,794 / 0,802 | 0,90 à 0,91 |
+| Linéaire min-max, 0,3 / 0,7 | — / 0,776 / 0,776 | 0,91 |
+| Linéaire min-max, 0,5 / 0,5 | — / **0,816** / **0,816** | 0,92 |
+| Linéaire min-max, 0,7 / 0,3 | — / 0,809 / 0,809 | 0,91 |
+
+(les poids sont ceux de la jambe lexicale, puis de la jambe vectorielle)
+
+- La meilleure fusion est **linéaire, à poids égaux** : 0,816, contre 0,797 à 0,805 pour le RRF. Elasticsearch et OpenSearch donnent exactement les mêmes scores avec la même normalisation.
+- Solr 10.1 ne propose que le RRF (`combiner.algorithm=linear` : `Unknown Combining algorithm: linear`).
+- Le RRF gagne un peu avec une constante plus faible (k = 20), qui donne plus de poids aux premiers rangs. Une fenêtre de 10 perd au nDCG@10 et au rappel@50 : elle écarte des documents classés loin dans une seule jambe.
+- À réglage égal, les trois moteurs ne classent pas tout à fait pareil (0,791 à 0,805) : leurs jambes lexicales diffèrent légèrement (requête `edismax` et analyse `text_fr` pour Solr, `multi_match` et analyseur `french` pour les deux autres).
+- La ventilation par type de requête (Elasticsearch, nDCG@10) montre où l'hybride paie : noms propres 0,927 (BM25 en analyse française) → 0,953 (linéaire) ; reformulations 0,660 → 0,721 ; requêtes mixtes 0,781 → 0,811. La jambe vectorielle seule (bge-m3) fait moins bien que BM25 sur les trois types : c'est leur combinaison qui gagne.
+
+**Pourquoi** : le RRF n'utilise que les rangs : simple et robuste, il ne demande aucun réglage. La combinaison linéaire utilise les scores normalisés : elle garde l'information « ce document est nettement meilleur que les suivants », au prix de poids à régler, et d'une normalisation (min-max) sensible aux valeurs extrêmes. Sur ce jeu, cette information vaut 1 à 2 points.
+
+📸 `07-fusion.png`
 - **Où** : le terminal.
-- **Visible** : le bloc Elasticsearch de `FENETRE=10` et celui de `FENETRE=50`, l'un au-dessus de l'autre.
-- **Montre** : l'effet de la fenêtre.
+- **Visible** : la commande `make evaluer` de l'étape et son tableau.
+- **Montre** : la fusion choisie par la mesure.
+
+📸 `07-es-linear.png`, `07-os-fusion.png`, `07-solr-hybrid.png`
+- **Où** : la console de Kibana, celle de Dashboards, le terminal.
+- **Visible** : la requête de la meilleure fusion de chaque moteur et ses dix résultats.
+- **Montre** : la syntaxe de chaque moteur.
 
 **Mes notes** : section « Étape 7 ».
 
 ---
 
-## Étape 8 : améliorer la jambe lexicale (aperçu)
+## Étape 8 : le rerank par cross-encoder
 
-**Objectif** : retenir que la fusion ne vaut que ce que valent ses deux listes.
+**Objectif** : reclasser les 50 premiers résultats de la fusion avec un cross-encoder, qui lit la requête et le document ensemble.
 
-**À observer**, sans nouvelle manipulation
-- À l'étape 3, les jambes lexicales de Solr et d'Elasticsearch ne classaient pas les fromages dans le même ordre, et le résultat hybride en dépendait.
-- Les leviers, à développer dans un article dédié : analyse française et synonymes (pondérés), boost par un signal numérique (`RankField` de Solr, `rank_feature` d'Elasticsearch et d'OpenSearch), choix des champs et de leurs poids.
+**À faire**
+```bash
+make evaluer CONFIGS="rrf-fr-m3 lin-fr-m3-50-50 rrf-fr-m3-rerank lin-fr-m3-rerank rrf-fr-m3-rerank20"
+```
+
+*Elasticsearch* : le retriever `text_similarity_reranker` enveloppe la fusion ; il appelle l'endpoint d'inférence `rerank-tei` créé par `make rerank` (service `hugging_face`, vers TEI).
+```
+GET _inference/rerank/rerank-tei
+
+POST wikipedia-grand-m3-fr/_search?filter_path=hits.hits._score,hits.hits._source
+{
+  "size": 10, "_source": ["titre"],
+  "retriever": { "text_similarity_reranker": {
+    "retriever": { "rrf": {
+      "retrievers": [
+        { "standard": { "query": { "multi_match": { "query": "petit gâteau en forme de coquillage", "fields": ["titre", "texte"] } } } },
+        { "knn": { "field": "vecteur", "query_vector": "${vecteur}", "k": 50, "num_candidates": 200 } }
+      ],
+      "rank_window_size": 50 } },
+    "field": "rerank_texte", "inference_id": "rerank-tei",
+    "inference_text": "petit gâteau en forme de coquillage", "rank_window_size": 50 } }
+}
+```
+(variable `vecteur` : `make -s vecteur Q="petit gâteau en forme de coquillage" MODELE=m3`).
+
+*OpenSearch* : un processeur de réponse `rerank` dans une search pipeline (`make rerank` a créé le connecteur vers TEI, le modèle distant et la pipeline `rerank`).
+```
+GET _search/pipeline/rerank
+
+POST wikipedia-grand-m3-fr/_search?search_pipeline=rerank&filter_path=hits.hits._score,hits.hits._source.titre
+{
+  "size": 50, "_source": ["titre", "rerank_texte"],
+  "query": { "hybrid": {
+    "fusion": { "window_size": 50, "combination": { "technique": "rrf" } },
+    "queries": [
+      { "multi_match": { "query": "petit gâteau en forme de coquillage", "fields": ["titre", "texte"] } },
+      { "knn": { "vecteur": { "vector": [ …coller le vecteur… ], "k": 50 } } }
+    ] } },
+  "ext": { "rerank": { "query_context": { "query_text": "petit gâteau en forme de coquillage" } } }
+}
+```
+Recommencer avec `"_source": ["titre"]`.
+
+*Solr* : pas de cross-encoder natif. `outils/evaluer.py` récupère les 50 premiers résultats de `/hybrid` avec `rerank_texte`, les envoie à l'API `/rerank` de TEI et les reclasse : un rerank applicatif.
+
+**À observer** (chez moi, nDCG@10 Solr / Elasticsearch / OpenSearch)
+- Rerank sur 50 documents après RRF (`rrf-fr-m3-rerank`) : **0,867** dans les trois moteurs, contre 0,791 à 0,805 sans rerank. C'est le levier le plus fort du parcours, et il efface les écarts entre moteurs.
+- Après rerank, la fusion ne compte presque plus : 0,868 à 0,869 après la fusion linéaire. Son rôle devient de rassembler les bons candidats (le rappel@50), le cross-encoder se charge de l'ordre.
+- Une fenêtre de rerank de 20 au lieu de 50 : 0,849 à 0,853. Le cross-encoder ne peut remonter que ce qu'on lui donne. (Le rappel@50 de cette configuration, 0,75, n'est pas comparable : elle ne rend que 20 documents.)
+- Par type de requête (les trois moteurs) : noms propres 0,958, reformulations 0,785, requêtes mixtes 0,893. Les reformulations progressent le plus (0,721 après la meilleure fusion).
+- **Piège** : avec `"_source": ["titre"]`, OpenSearch répond sans erreur, mais tous les scores sont égaux et l'ordre est celui de la fusion. Le processeur `rerank` lit `rerank_texte` dans le `_source` des résultats : s'il en est exclu, il envoie des textes vides au modèle.
+- Elasticsearch ne rend pas le score du modèle tel quel : il le transforme en `max(score, 0) + min(exp(score), 1)` pour éviter les scores négatifs. Un score positif est donc augmenté de 1 : TEI donne 0,993 à la Madeleine, Elasticsearch affiche 1,993 ; OpenSearch rend le score du modèle.
+- Le texte soumis compte : OpenSearch colle les `document_fields` sans séparateur (code de `DocumentContextSourceFetcher` dans le dépôt `opensearch-project/neural-search`) ; ici, les trois moteurs soumettent le même champ `rerank_texte`.
+- Coût : un appel au modèle par requête, sur 50 documents. Chez moi, avec TEI sur GPU, environ 180 à 190 ms par requête (médiane) au lieu de 4 à 14 ms sans rerank, dans les trois moteurs ; sur CPU, plusieurs secondes (4,5 à 5 s dans l'étude comparative de l'auteur). Dans Elasticsearch, préférer un TEI externe au nœud ML du cluster, environ cent fois plus lent sur CPU selon la même étude.
+
+**Pourquoi** : les deux jambes comparent la requête et le document chacun de son côté (mots ou vecteurs calculés séparément) ; le cross-encoder les lit ensemble et juge leur correspondance. Trop coûteux pour tout l'index, il est rentable sur une courte liste de candidats.
+
+📸 `08-rerank.png`
+- **Où** : le terminal.
+- **Visible** : la commande `make evaluer` de l'étape et son tableau.
+- **Montre** : le gain du rerank.
+
+📸 `08-es-rerank.png`
+- **Où** : la console de Kibana.
+- **Visible** : la requête `text_similarity_reranker` et ses résultats (Madeleine en tête, avec un score proche de 2).
+- **Montre** : la syntaxe d'Elasticsearch.
+
+📸 `08-os-rerank-vide.png`
+- **Où** : la console de Dashboards.
+- **Visible** : la requête avec `"_source": ["titre"]` et ses scores tous égaux.
+- **Montre** : le piège du `_source`.
 
 **Mes notes** : section « Étape 8 ».
 
 ---
 
-## Étape 9 : paginer un résultat hybride
+## Étape 9 : les pièges
 
-**Objectif** : voir ce qui se passe au-delà de la fenêtre.
+**Objectif** : reproduire les erreurs silencieuses qui dégradent la qualité sans message d'erreur.
 
-**À faire** : page 5 puis page 6 de dix résultats, fenêtre 50.
-- Elasticsearch : ajouter `"from": 40`, puis `"from": 50`, à la requête `rrf` de l'étape 5.
-- OpenSearch : ajouter `"from": 40`, puis `"from": 50`, à la requête en mode fusion de l'étape 6.
-- Solr : ajouter `"offset": 40`, puis `"offset": 50`, à la requête de l'étape 4 avec `"shards.rows": "50"`.
+**À faire et à observer** (index `wikipedia-grand-m3-fr`, requêtes de l'étape 7)
 
-**À observer**
-- Elasticsearch et OpenSearch rendent dix documents à `from` 40, **aucun** à `from` 50 : au-delà de la fenêtre, il n'y a plus de rang fusionné.
-- Solr rend encore dix documents à `offset` 50 : chaque sous-requête rend au moins `start + rows` documents, la réserve de fusion grandit avec la page. Jamais de page vide, mais le classement peut bouger d'une page à l'autre.
+1. **Solr, fenêtre de fusion** : retirer `"shards.rows": "50"`. Chaque sous-requête ne rend alors que `start + rows` documents (10), quel que soit `topK` : plusieurs documents valent 1/61 = 0,0164, comme s'ils n'étaient que dans une liste. `shards.rows` (Solr 10.1, SOLR-18290) fixe la fenêtre.
+2. **Solr, score faux** : demander `"fields": ["id", "score"]` seulement. Les scores sont ceux d'une jambe (0,9 ou 5 environ), pas le score RRF ; `maxScore` reste juste. Bug SOLR-18676, ouvert le 20 novembre 2026, sans correctif publié : demander au moins un autre champ stocké.
+3. **Elasticsearch, licence** : en licence `basic`, `rrf`, `linear`, `text_similarity_reranker` et l'API d'inférence sont refusés (`current license is non-compliant`, code 403). La recherche kNN reste gratuite. Pour revenir en `basic` : `POST _license/start_basic?acknowledge=true`.
+4. **Elasticsearch, fenêtre par défaut** : sans `rank_window_size`, la fenêtre du `rrf` vaut 10, quelle que soit la `size` : chaque jambe ne fournit que 10 documents à la fusion. Avec une `size` de 20 sans `rank_window_size`, la requête est refusée (`[rrf] requires [rank_window_size: 10] be greater than or equal to [size: 20]`).
+5. **Elasticsearch, requête `semantic`** : sur un champ `semantic_text`, elle ne fournit que `size` candidats à la fusion, quelle que soit la fenêtre ; une requête `knn` avec `k` explicite en fournit `k`. Reproduction avec l'index `wikipedia-semantique` du parcours 1 :
+```
+POST wikipedia-semantique/_search?filter_path=hits.total
+{ "size": 10, "retriever": { "rrf": { "retrievers": [
+    { "standard": { "query": { "match_none": {} } } },
+    { "standard": { "query": { "semantic": { "field": "contenu", "query": "fromage à pâte molle" } } } } ],
+  "rank_window_size": 50 } } }
 
-**Pourquoi** : deux familles s'opposent, fenêtre fixe (Elasticsearch, OpenSearch) et fenêtre élargie à la demande (Solr). Pour une pagination cohérente, es-labs récupère une fois la liste classée (par exemple 100 documents) et la découpe en pages dans l'application (§22).
+POST wikipedia-semantique/_search?filter_path=hits.total
+{ "size": 10, "retriever": { "rrf": { "retrievers": [
+    { "standard": { "query": { "match_none": {} } } },
+    { "standard": { "query": { "knn": { "field": "contenu", "k": 50,
+        "query_vector_builder": { "text_embedding": { "model_text": "fromage à pâte molle" } } } } } } ],
+  "rank_window_size": 50 } } }
+```
+   `hits.total` : 10 avec `semantic`, 50 avec `knn`. (Pour recréer l'index : `PUT wikipedia-semantique` avec un champ `contenu` de type `semantic_text` et `"inference_id": ".multilingual-e5-small-elasticsearch"`, puis `POST _reindex` depuis `wikipedia` avec le script `ctx._source.contenu = ctx._source.remove('texte')`.)
+6. **OpenSearch, `k` du `knn`** : un `knn` rend au plus `k` documents par shard, quelle que soit la fenêtre de fusion : `k` doit valoir au moins la fenêtre.
+7. **OpenSearch, `_source` et rerank** : voir l'étape 8.
+8. **Pagination** : avec une fenêtre de 50, Elasticsearch et OpenSearch rendent dix documents à `from` 40 et aucun à `from` 50 ; Solr en rend encore à `offset` 50, sa réserve de fusion grandissant avec la page. Pour une pagination cohérente : récupérer une fois la liste classée, puis la découper en pages dans l'application.
+
+📸 `09-solr-score-faux.png`
+- **Où** : le terminal.
+- **Visible** : la réponse avec `fields` réduit à `id` et `score`.
+- **Montre** : le bug SOLR-18676.
+
+📸 `09-es-licence.png`
+- **Où** : la console de Kibana, licence `basic`.
+- **Visible** : une requête `rrf` et l'erreur 403.
+- **Montre** : le coût de licence d'Elasticsearch.
 
 **Mes notes** : section « Étape 9 ».
 
@@ -448,10 +469,21 @@ make hybride Q="fromage à pâte molle" FENETRE=200
 
 **Objectif** : préparer l'avis du praticien et le tableau de synthèse.
 
-Reprendre le tableau de l'étape 7 et noter, pour chaque moteur :
-- ce qu'il fait nativement et gratuitement ;
-- les pièges rencontrés (Solr : fenêtre et score ; Elasticsearch : licence et requête `semantic` ; OpenSearch : `k` du `knn` et ex æquo) ;
-- ce que je conseillerais à un client qui démarre une recherche hybride.
+```bash
+make evaluer CONFIGS="rrf-base bm25-fr rrf-fr-m3 lin-fr-m3-50-50 rrf-fr-m3-rerank"
+```
+
+Chez moi, la progression (nDCG@10, Elasticsearch) : 0,748 (hybride de départ) → 0,774 (BM25 en analyse française seul) → 0,797 (RRF, analyse française, bge-m3) → 0,816 (fusion linéaire) → 0,867 (rerank).
+
+| | Solr 10.1 | Elasticsearch 9.5 | OpenSearch 3.10 |
+|---|---|---|---|
+| Meilleure configuration | RRF (`shards.rows`) + rerank applicatif | `linear` ou `rrf` + `text_similarity_reranker` | `hybrid` (mode fusion) + processeur `rerank` |
+| nDCG@10 | 0,867 | 0,867 | 0,867 |
+| Fusion linéaire | non | oui | oui |
+| Rerank natif | non : code applicatif | oui, vers un service d'inférence | oui, connecteur ml-commons |
+| Licence | aucune | Enterprise (`rrf`, `linear`, rerank, inférence) | aucune |
+
+Noter, pour chaque moteur : ce qu'il fait nativement et gratuitement, ce qu'il a fallu écrire, les pièges rencontrés, et ce que je conseillerais à un client qui veut la meilleure qualité.
 
 **Mes notes** : section « Étape 10 ».
 

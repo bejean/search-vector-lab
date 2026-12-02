@@ -1,6 +1,7 @@
 """Lance la même recherche hybride RRF sur les trois moteurs et explique chaque score.
 
-Usage : docker compose run --rm outils python outils/hybride.py "fromage à pâte molle" [k] [fenêtre]
+Usage : docker compose run --rm outils python outils/hybride.py "fromage à pâte molle" [k] [fenêtre] [index]
+Index : wikipedia par défaut (parcours 1) ; tout index aux vecteurs E5 (ex : wikipedia-grand, parcours 2).
 
 Pour chaque moteur, la requête hybride native (Solr : /hybrid, Elasticsearch : retriever rrf,
 OpenSearch : requête hybrid en mode fusion) combine une jambe lexicale (BM25 sur titre et texte)
@@ -32,8 +33,11 @@ def titres_es(url, corps):
     return [(h["_source"]["titre"], h["_score"]) for h in poster(url, corps)["hits"]["hits"]]
 
 
+INDEX = "wikipedia"
+
+
 def solr(q, v, k, fenetre):
-    base = "http://solr:8983/solr/wikipedia"
+    base = f"http://solr:8983/solr/{INDEX}"
     lexical = {"edismax": {"query": q, "qf": "titre texte"}}
     vectoriel = {"knn": {"f": "vecteur", "topK": fenetre, "query": str(v)}}
     jambes = [[d["titre"] for d in poster(f"{base}/select", {"query": j, "limit": fenetre, "fields": ["titre"]})
@@ -46,7 +50,7 @@ def solr(q, v, k, fenetre):
 
 
 def elasticsearch(q, v, k, fenetre):
-    url = "http://elasticsearch:9200/wikipedia/_search"
+    url = f"http://elasticsearch:9200/{INDEX}/_search"
     lexical = {"multi_match": {"query": q, "fields": ["titre", "texte"]}}
     knn = {"field": "vecteur", "query_vector": v, "k": fenetre, "num_candidates": max(100, fenetre)}
     jambes = [[t for t, _ in titres_es(url, {"size": fenetre, "_source": ["titre"], "query": lexical})],
@@ -58,7 +62,7 @@ def elasticsearch(q, v, k, fenetre):
 
 
 def opensearch(q, v, k, fenetre):
-    url = "http://opensearch:9200/wikipedia/_search"
+    url = f"http://opensearch:9200/{INDEX}/_search"
     lexical = {"multi_match": {"query": q, "fields": ["titre", "texte"]}}
     knn = {"knn": {"vecteur": {"vector": v, "k": fenetre}}}
     jambes = [[t for t, _ in titres_es(url, {"size": fenetre, "_source": ["titre"], "query": j})]
@@ -75,6 +79,8 @@ def main():
     q = sys.argv[1]
     k = int(sys.argv[2]) if len(sys.argv) > 2 else 10
     fenetre = int(sys.argv[3]) if len(sys.argv) > 3 else 50
+    global INDEX
+    INDEX = sys.argv[4] if len(sys.argv) > 4 else INDEX
     v = vecteur(q)
     print(f"Requête « {q} », k = {k}, fenêtre = {fenetre} ; rangs : lexical / vectoriel (– : hors fenêtre)")
     for nom, f in (("Solr", solr), ("Elasticsearch", elasticsearch), ("OpenSearch", opensearch)):
