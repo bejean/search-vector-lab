@@ -36,13 +36,13 @@ make help      # toutes les commandes : stack, indexation, recherche, remise à 
 
 La sécurité des moteurs est désactivée : ce laboratoire est réservé à un usage local.
 
-Si un autre Kibana a déjà servi sur `localhost:5601`, utiliser un profil de navigateur dédié : la console Dev Tools garde son contenu par adresse dans le navigateur. Les ports 9200 et 5601 sont aussi ceux d'une installation Elasticsearch classique. Si une autre stack les publie, l'arrêter avant `make up`, ou publier le laboratoire sur d'autres ports : `cp env.sample .env` choisit des ports libres à côté de la stack es-labs (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602). Le fichier `.env` (ignoré par Git) est lu par `make` et par `docker compose` ; une variable passée à `make` (ex : `make up PORT_SOLR=28983`) l'emporte. Les commandes des parcours utilisent alors ces ports.
+Si un autre Kibana a déjà servi sur `localhost:5601`, utiliser un profil de navigateur dédié : la console Dev Tools garde son contenu par adresse dans le navigateur. Les ports 9200 et 5601 sont aussi ceux d'une installation Elasticsearch classique. Si une autre stack les publie, l'arrêter avant `make up`, ou publier le laboratoire sur d'autres ports : `cp env.sample .env` choisit des ports libres à côté d'une stack qui occupe les ports par défaut (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602). Le fichier `.env` (ignoré par Git) est lu par `make` et par `docker compose` ; une variable passée à `make` (ex : `make up PORT_SOLR=28983`) l'emporte. Les commandes des parcours utilisent alors ces ports.
 
 ## Contenu
 
 - `Makefile` : commandes du laboratoire (`make help`).
 - `docker-compose.yml` : les services, aux versions du dernier parcours ;
-- `env.sample` : ports publiés hors de ceux d'es-labs et serveurs TEI distants, à copier en `.env`.
+- `env.sample` : ports publiés hors des ports par défaut et serveurs TEI distants, à copier en `.env`.
 - `outils/` : scripts Python, lancés dans un conteneur (`docker compose run --rm outils python outils/<script>.py`).
   - `telecharger_wikipedia.py` : construit les jeux de données Wikipédia (`make wikipedia`, `make wikipedia-grand`) ;
   - `modeles.py` : les modèles servis par TEI (adresses, préfixes, dimensions) ;

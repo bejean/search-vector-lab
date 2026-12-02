@@ -22,7 +22,7 @@ ES, OS = "http://elasticsearch:9200", "http://opensearch:9200"
 # hôte:port du cross-encoder, joignable depuis les moteurs : service local tei-rerank ou serveur distant
 TEI_RERANK = urlparse(os.environ.get("TEI_RERANK_URL", "http://tei-rerank:80")).netloc
 
-# Connecteur repris d'es-labs (opensearch/connectors/bge-reranker-v2-m3.json) : le pré-traitement met la requête
+# Connecteur vers TEI : le pré-traitement met la requête
 # et les textes au format de l'API /rerank de TEI ; le post-traitement remet les scores (rendus triés par TEI)
 # dans l'ordre des documents attendu par OpenSearch. ml-commons échappe lui-même les textes avant le script.
 CONNECTEUR = {

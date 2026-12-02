@@ -26,7 +26,7 @@ Ce parcours a deux buts :
   8. Le rerank par cross-encoder.
   9. Les pièges.
   10. Avis du praticien et tableau de synthèse.
-- **Constats d'es-labs** : l'article cite aussi l'étude comparative d'es-labs, menée sur un autre corpus avec les mêmes versions de Solr et d'OpenSearch, et Elasticsearch 9.4.1 (document `etude-comparative-ecarts-moteurs.md`, sections §8 à §12, §18, §20, §22). Ce parcours en reproduit les points principaux, ceux d'Elasticsearch en 9.5.7.
+- **Étude comparative** : plusieurs pièges viennent d'une étude comparative plus large des trois moteurs, menée par l'auteur sur un autre corpus et non publiée (mêmes versions de Solr et d'OpenSearch, Elasticsearch 9.4.1). Ce parcours reproduit chacun de ceux que l'article cite, Elasticsearch en 9.5.7.
 - **Hors périmètre** : LTR et late interaction (article 5), découpage en passages, quantification détaillée.
 - **Matière de l'article** : les notes de `notes/02-recherche-hybride.md`, les captures de `captures/`, les tableaux de `make evaluer`, les requêtes de ce parcours et le bilan de l'étape 10. Le texte renvoie à ce dépôt, au tag `article-02`.
 
@@ -54,7 +54,7 @@ Le lecteur de l'article se place sur le tag `article-02` (`git checkout article-
 
 1. **Le corpus** : le grand jeu `donnees/wikipedia-fr-grand.jsonl`, 3 700 introductions d'articles de Wikipédia sur les six thèmes du parcours 1 (dont ses 909 articles), versionné dans le dépôt. `make wikipedia-grand` le reconstruit (environ une heure et demie, débit limité par Wikipédia ; le résultat diffère, Wikipédia évoluant, et les jugements de l'étape 2 ne s'appliquent qu'au jeu versionné).
 2. **Où tournent les modèles** : E5-small tourne toujours dans le laboratoire (service `tei`). bge-m3 et le cross-encoder tournent soit dans le laboratoire (services `tei-m3` et `tei-rerank`, démarrés par `make up` ; compter une vingtaine de Go de mémoire pour les deux sur CPU, et près d'une heure pour vectoriser le jeu avec bge-m3), soit sur un serveur TEI distant, beaucoup plus rapide sur GPU : renseigner `TEI_M3_URL` et `TEI_RERANK_URL` dans `.env` (voir `env.sample`).
-3. **Ports** : si une autre stack occupe les ports par défaut (par exemple es-labs), copier `env.sample` en `.env` avant `make up`, et remplacer les ports dans les commandes de ce parcours (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602).
+3. **Ports** : si une autre stack occupe les ports par défaut (par exemple une autre installation des moteurs), copier `env.sample` en `.env` avant `make up`, et remplacer les ports dans les commandes de ce parcours (Solr 18983, Elasticsearch 19200, Kibana 15601, OpenSearch 19201, Dashboards 15602).
 4. Démarrer et créer les index :
 ```bash
 make reset                  # repartir de zéro
@@ -397,8 +397,8 @@ Recommencer avec `"_source": ["titre"]`.
 - Par type de requête (les trois moteurs) : noms propres 0,958, reformulations 0,785, requêtes mixtes 0,893. Les reformulations progressent le plus (0,721 après la meilleure fusion).
 - **Piège** : avec `"_source": ["titre"]`, OpenSearch répond sans erreur, mais tous les scores sont égaux et l'ordre est celui de la fusion. Le processeur `rerank` lit `rerank_texte` dans le `_source` des résultats : s'il en est exclu, il envoie des textes vides au modèle.
 - Elasticsearch ne rend pas le score du modèle tel quel : il le transforme en `max(score, 0) + min(exp(score), 1)` pour éviter les scores négatifs. Un score positif est donc augmenté de 1 : TEI donne 0,993 à la Madeleine, Elasticsearch affiche 1,993 ; OpenSearch rend le score du modèle.
-- Le texte soumis compte : OpenSearch colle les `document_fields` sans séparateur (es-labs §11) ; ici, les trois moteurs soumettent le même champ `rerank_texte`.
-- Coût : un appel au modèle par requête, sur 50 documents. Chez moi, avec TEI sur GPU, environ 180 à 190 ms par requête (médiane) au lieu de 4 à 14 ms sans rerank, dans les trois moteurs ; sur CPU, plusieurs secondes (es-labs §12 : 4,5 à 5 s). Dans Elasticsearch, préférer un TEI externe au nœud ML du cluster, environ cent fois plus lent sur CPU (es-labs §12).
+- Le texte soumis compte : OpenSearch colle les `document_fields` sans séparateur (code de `DocumentContextSourceFetcher` dans le dépôt `opensearch-project/neural-search`) ; ici, les trois moteurs soumettent le même champ `rerank_texte`.
+- Coût : un appel au modèle par requête, sur 50 documents. Chez moi, avec TEI sur GPU, environ 180 à 190 ms par requête (médiane) au lieu de 4 à 14 ms sans rerank, dans les trois moteurs ; sur CPU, plusieurs secondes (4,5 à 5 s dans l'étude comparative de l'auteur). Dans Elasticsearch, préférer un TEI externe au nœud ML du cluster, environ cent fois plus lent sur CPU selon la même étude.
 
 **Pourquoi** : les deux jambes comparent la requête et le document chacun de son côté (mots ou vecteurs calculés séparément) ; le cross-encoder les lit ensemble et juge leur correspondance. Trop coûteux pour tout l'index, il est rentable sur une courte liste de candidats.
 
@@ -430,8 +430,8 @@ Recommencer avec `"_source": ["titre"]`.
 1. **Solr, fenêtre de fusion** : retirer `"shards.rows": "50"`. Chaque sous-requête ne rend alors que `start + rows` documents (10), quel que soit `topK` : plusieurs documents valent 1/61 = 0,0164, comme s'ils n'étaient que dans une liste. `shards.rows` (Solr 10.1, SOLR-18290) fixe la fenêtre.
 2. **Solr, score faux** : demander `"fields": ["id", "score"]` seulement. Les scores sont ceux d'une jambe (0,9 ou 5 environ), pas le score RRF ; `maxScore` reste juste. Bug SOLR-18676, ouvert le 20 novembre 2026, sans correctif publié : demander au moins un autre champ stocké.
 3. **Elasticsearch, licence** : en licence `basic`, `rrf`, `linear`, `text_similarity_reranker` et l'API d'inférence sont refusés (`current license is non-compliant`, code 403). La recherche kNN reste gratuite. Pour revenir en `basic` : `POST _license/start_basic?acknowledge=true`.
-4. **Elasticsearch, fenêtre par défaut** : sans `rank_window_size`, la fenêtre vaut la `size` de la requête (10).
-5. **Elasticsearch, requête `semantic`** (es-labs §20) : sur un champ `semantic_text`, elle ne fournit que `size` candidats à la fusion, quelle que soit la fenêtre ; une requête `knn` avec `k` explicite en fournit `k`. Reproduction avec l'index `wikipedia-semantique` du parcours 1 :
+4. **Elasticsearch, fenêtre par défaut** : sans `rank_window_size`, la fenêtre du `rrf` vaut 10, quelle que soit la `size` : chaque jambe ne fournit que 10 documents à la fusion. Avec une `size` de 20 sans `rank_window_size`, la requête est refusée (`[rrf] requires [rank_window_size: 10] be greater than or equal to [size: 20]`).
+5. **Elasticsearch, requête `semantic`** : sur un champ `semantic_text`, elle ne fournit que `size` candidats à la fusion, quelle que soit la fenêtre ; une requête `knn` avec `k` explicite en fournit `k`. Reproduction avec l'index `wikipedia-semantique` du parcours 1 :
 ```
 POST wikipedia-semantique/_search?filter_path=hits.total
 { "size": 10, "retriever": { "rrf": { "retrievers": [
@@ -449,7 +449,7 @@ POST wikipedia-semantique/_search?filter_path=hits.total
    `hits.total` : 10 avec `semantic`, 50 avec `knn`. (Pour recréer l'index : `PUT wikipedia-semantique` avec un champ `contenu` de type `semantic_text` et `"inference_id": ".multilingual-e5-small-elasticsearch"`, puis `POST _reindex` depuis `wikipedia` avec le script `ctx._source.contenu = ctx._source.remove('texte')`.)
 6. **OpenSearch, `k` du `knn`** : un `knn` rend au plus `k` documents par shard, quelle que soit la fenêtre de fusion : `k` doit valoir au moins la fenêtre.
 7. **OpenSearch, `_source` et rerank** : voir l'étape 8.
-8. **Pagination** : avec une fenêtre de 50, Elasticsearch et OpenSearch rendent dix documents à `from` 40 et aucun à `from` 50 ; Solr en rend encore à `offset` 50, sa réserve de fusion grandissant avec la page (es-labs §22). Pour une pagination cohérente : récupérer une fois la liste classée, puis la découper en pages dans l'application.
+8. **Pagination** : avec une fenêtre de 50, Elasticsearch et OpenSearch rendent dix documents à `from` 40 et aucun à `from` 50 ; Solr en rend encore à `offset` 50, sa réserve de fusion grandissant avec la page. Pour une pagination cohérente : récupérer une fois la liste classée, puis la découper en pages dans l'application.
 
 📸 `09-solr-score-faux.png`
 - **Où** : le terminal.
